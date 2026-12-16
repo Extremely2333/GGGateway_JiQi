@@ -220,7 +220,6 @@ jobs:
           else
             gh release create "$tag" "$ipa_path" \
               --verify-tag \
-              --draft \
               --title "iOS v${version}" \
               --generate-notes
           fi
