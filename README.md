@@ -1,19 +1,21 @@
 # GGGateway_JiQi
 
-> **Android 本地 Google AI Studio API 网关 · 改版**
+> **iOS / iPadOS / Android 本地 Google AI Studio API 网关 · 改版**
 >
 > 在 [GGGateway](https://github.com/GoldenglowMeow/GGGateway) 的基础上，经原作者授权修改。
 > 保留原版的全部网关能力，重点新增 **分享 Key（分 Key）**、**模型名称自定义**、**自定义主题** 与 **响应补发**。
 
-`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.0`　`GNU AGPL-3.0`
+`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.5`　`GNU AGPL-3.0`
 
 ---
 
 ## 项目简介
 
-GGGateway_JiQi 把手机本机的 Google AI Studio 网页登录态转换为标准的 **OpenAI / Gemini** 接口，可本机、局域网或通过 Cloudflare Tunnel 公网调用。
+GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转换为标准的 **OpenAI / Gemini** 接口，可本机、局域网或通过 Cloudflare Tunnel 公网调用。
 
-本改版目前只维护 **Android 端**，基于原版 Android v0.2.2 代码修改，iOS 端请使用原版。改版版本号独立于原版，当前为 **v0.1.0（versionCode 16）**。
+本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **v0.1.5**。
+- **iPhone**：原生底部标签栏（`TabView`）紧凑布局。
+- **iPad**：自适应侧边栏分栏导航（`NavigationSplitView`）、概览与模型目录双列卡片网格、支持分屏（Split View / Slide Over）与全方向旋转。
 
 ---
 
@@ -117,16 +119,17 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 
 ## 下载与安装
 
-- 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载 APK。
-- 需要 **Android 10 / API 29 及以上**，且系统 WebView 支持基础网页消息能力。
+- 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
+  - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
+  - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`）。
+- 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建测试并发布未签名 IPA。
 
 ---
 
 ## 已知问题与反馈
 
-- 当前为早期改版，**v0.1.0 的分享 Key 功能仍有少量已知小问题**，遇到异常欢迎附上复现步骤、版本信息与日志反馈。
+- 遇到异常欢迎附上复现步骤、平台/机型信息与日志反馈。
 - 「补发」需要先开启「保存请求与响应」，否则调用详情中不会出现可补发的报文。
-- 本项目目前仅维护 Android 端。
 
 ---
 
