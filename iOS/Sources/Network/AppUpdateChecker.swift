@@ -107,13 +107,27 @@ struct AppReleaseSource {
         return AppReleaseVersion(raw)
     }
 
-    func latestVersion() async throws -> AppReleaseVersion {
+    private func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
-        let session = URLSession(configuration: config)
+        return URLSession(configuration: config)
+    }
+
+    func latestVersion() async throws -> AppReleaseVersion {
+        do {
+            return try await latestFromAPI()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            // api.github.com 在部分网络下不可达或触发限流，退回到 github.com 的 releases Atom 订阅源。
+            return try await latestFromAtom()
+        }
+    }
+
+    private func latestFromAPI() async throws -> AppReleaseVersion {
+        let session = makeSession()
         defer { session.finishTasksAndInvalidate() }
 
         var endpoint = URLComponents()
@@ -131,6 +145,41 @@ struct AppReleaseSource {
             throw URLError(.badServerResponse)
         }
         return try Self.newestVersion(in: data, minimum: installedVersion)
+    }
+
+    private func latestFromAtom() async throws -> AppReleaseVersion {
+        let session = makeSession()
+        defer { session.finishTasksAndInvalidate() }
+        guard let url = URL(string: "https://github.com/\(repository)/releases.atom") else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: url)
+        request.setValue("application/atom+xml, application/xml;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
+        request.setValue("GGGateway_JiQi/\(installedVersion.text)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return try Self.newestAtomVersion(in: data, minimum: installedVersion)
+    }
+
+    static func newestAtomVersion(in data: Data, minimum: AppReleaseVersion) throws -> AppReleaseVersion {
+        guard let body = String(data: data, encoding: .utf8) else { throw URLError(.cannotParseResponse) }
+        guard let entryRegex = try? NSRegularExpression(pattern: "<entry\\b[\\s\\S]*?</entry>"),
+              let linkRegex = try? NSRegularExpression(pattern: "releases/tag/([^\"?#]+)")
+        else { return minimum }
+        let ns = body as NSString
+        var newest = minimum
+        for match in entryRegex.matches(in: body, range: NSRange(location: 0, length: ns.length)) {
+            let entry = ns.substring(with: match.range)
+            let entryNS = entry as NSString
+            guard let link = linkRegex.firstMatch(in: entry, range: NSRange(location: 0, length: entryNS.length)) else { continue }
+            let tag = entryNS.substring(with: link.range(at: 1))
+            // iOS 发布标签固定为 ios-vX；忽略仅面向 Android 的纯版本号或 android-v 标签。
+            guard tag.hasPrefix("ios-v"), let version = Self.tagVersion(tag), version > newest else { continue }
+            newest = version
+        }
+        return newest
     }
 }
 

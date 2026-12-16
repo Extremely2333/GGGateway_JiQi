@@ -4,6 +4,7 @@ struct CaptureCodeText: View {
     let text: String
     var style: Font.TextStyle = .caption
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var styled: StyledText?
 
     private struct StyledText: Sendable {
@@ -22,7 +23,7 @@ struct CaptureCodeText: View {
             .foregroundStyle(AppTheme.textPrimary)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .task(id: text) {
+            .task(id: "\(text)|\(colorScheme)") {
                 let source = text
                 let job = Task.detached(priority: .userInitiated) { Self.highlight(source) }
                 let result = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
@@ -41,7 +42,7 @@ struct CaptureCodeText: View {
             case .string: part.foregroundColor = AppTheme.captureSyntaxString
             case .scalar: part.foregroundColor = AppTheme.captureSyntaxScalar
             case .marker: part.foregroundColor = AppTheme.textMuted
-            case nil: break
+            case nil: part.foregroundColor = AppTheme.textPrimary
             }
             output.append(part)
         }

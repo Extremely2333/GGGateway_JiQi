@@ -5,7 +5,7 @@
 > 在 [GGGateway](https://github.com/GoldenglowMeow/GGGateway) 的基础上，经原作者授权修改。
 > 保留原版的全部网关能力，重点新增 **分享 Key（分 Key）**、**模型名称自定义**、**自定义主题** 与 **响应补发**。
 
-`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.5`　`GNU AGPL-3.0`
+`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.6`　`GNU AGPL-3.0`
 
 ---
 
@@ -13,7 +13,7 @@
 
 GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转换为标准的 **OpenAI / Gemini** 接口，可本机、局域网或通过 Cloudflare Tunnel 公网调用。
 
-本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **v0.1.5**。
+本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.6 / iOS v0.1.0**。
 - **iPhone**：原生底部标签栏（`TabView`）紧凑布局。
 - **iPad**：自适应侧边栏分栏导航（`NavigationSplitView`）、概览与模型目录双列卡片网格、支持分屏（Split View / Slide Over）与全方向旋转。
 

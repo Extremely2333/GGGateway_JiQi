@@ -279,9 +279,9 @@ enum AppTheme {
     static let accentContrast = dynamic(light: hex(0xFFFFFF), dark: hex(0x2A0C1A))
 
     static let brandMarkBands: (outer: Color, middle: Color, inner: Color) = (
-        dynamic(light: hex(0xE53978), dark: hex(0xEB96B5)),
-        dynamic(light: hex(0xF47FA9), dark: hex(0xBE5B81)),
-        dynamic(light: hex(0xFBC5D9), dark: hex(0x782E4B))
+        dynamic(light: hex(0x2F6FE0), dark: hex(0xA9CBFF)),
+        dynamic(light: hex(0x77AEFF), dark: hex(0x6897E6)),
+        dynamic(light: hex(0xC7E1FF), dark: hex(0x31538C))
     )
 
     static func serviceButtonColors(
@@ -290,21 +290,21 @@ enum AppTheme {
     ) -> (outer: Color, pad: Color, icon: Color) {
         if isRunning {
             return (
-                dynamic(light: hex(0xEC7A84), dark: hex(0xA8454E)),
-                dynamic(light: hex(0xFDF0F2), dark: hex(0x2A1418)),
-                dynamic(light: hex(0xD73847), dark: hex(0xF77981))
+                danger.opacity(0.78),
+                dangerSoft,
+                danger
             )
         }
         if isStarting {
             return (
-                dynamic(light: hex(0xF2A916), dark: hex(0xE89F12)),
-                dynamic(light: hex(0xFFF6EB), dark: hex(0x251B10)),
-                dynamic(light: hex(0xEA7300), dark: hex(0xFF9F38))
+                warning.opacity(0.78),
+                warningSoft,
+                warning
             )
         }
         return (
-            dynamic(light: hex(0xF278A3), dark: hex(0xBE5B81)),
-            dynamic(light: hex(0xFCECF2), dark: hex(0x28141E)),
+            accent.opacity(0.78),
+            accentSoft,
             accent
         )
     }

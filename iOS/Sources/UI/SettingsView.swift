@@ -53,7 +53,7 @@ struct SettingsView: View {
     private var currentAPIKey: String { LocalAPIKey.normalized(container.config.localAPIKey) }
 
     private var shortVersionText: String {
-        "v\(Bundle.main.gatewayShortVersion ?? "0.1.5")"
+        "v\(Bundle.main.gatewayShortVersion ?? "0.1.0")"
     }
 
     var body: some View {
@@ -1179,10 +1179,11 @@ private struct SettingsCapturesView: View {
 
 private struct SettingsAboutView: View {
     @EnvironmentObject private var updateChecker: AppUpdateChecker
+    @State private var toastMessage: TransientMessage?
 
     private var appVersionText: String {
-        let version = Bundle.main.gatewayShortVersion ?? "0.1.5"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "20"
+        let version = Bundle.main.gatewayShortVersion ?? "0.1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "v\(version) (\(build))"
     }
 
@@ -1209,7 +1210,30 @@ private struct SettingsAboutView: View {
                         .listRowBackground(AppTheme.surface)
 
                     Button {
-                        Task { await updateChecker.check(manual: true) }
+                        Task {
+                            await updateChecker.check(manual: true)
+                            let version = Bundle.main.gatewayShortVersion ?? ""
+                            let message: String?
+                            switch updateChecker.status {
+                            case .current:
+                                message = version.isEmpty ? "当前已是最新版本" : "当前已是最新版本 v\(version)"
+                            case .failed:
+                                message = "检查失败，请检查网络后重试"
+                            case let .available(found, _, isSkipped, checkFailed):
+                                if checkFailed {
+                                    message = "检查失败，请检查网络后重试"
+                                } else if isSkipped {
+                                    message = "已跳过 v\(found)"
+                                } else {
+                                    message = "发现新版本 v\(found)"
+                                }
+                            default:
+                                message = nil
+                            }
+                            if let message {
+                                withAnimation(.snappy) { toastMessage = TransientMessage(text: message) }
+                            }
+                        }
                     } label: {
                         HStack {
                             Text("检查更新")
@@ -1218,7 +1242,7 @@ private struct SettingsAboutView: View {
                             case .checking:
                                 ProgressView()
                             case .current:
-                                Text("已是最新版本").foregroundStyle(AppTheme.textSecondary)
+                                Text("当前已是最新版本").foregroundStyle(AppTheme.textSecondary)
                             case .failed:
                                 Text("检查失败").foregroundStyle(AppTheme.textSecondary)
                             case let .available(version, _, isSkipped, checkFailed):
@@ -1247,6 +1271,7 @@ private struct SettingsAboutView: View {
         .appThemedBackground()
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
+        .gatewayToast($toastMessage)
     }
 
     private func aboutRepositoryLink(title: String, url: URL) -> some View {
