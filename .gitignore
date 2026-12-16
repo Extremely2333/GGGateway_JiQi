@@ -1,0 +1,5 @@
+/local/
+.xtool/
+.xtoolsdk/
+.swiftpm/
+.DS_Store
