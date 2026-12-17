@@ -48,7 +48,7 @@ jobs:
       - name: Resolve and verify release tag
         run: |
           set -euo pipefail
-          version=$(sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"?([^"]+)"?/\1/p' project.yml | head -n 1)
+          version=$(tr -d '\r' < project.yml | sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"?([^"]+)"?/\1/p' | head -n 1)
           if [[ -z "$version" ]]; then
             echo "::error::Missing MARKETING_VERSION in project.yml."
             exit 1
