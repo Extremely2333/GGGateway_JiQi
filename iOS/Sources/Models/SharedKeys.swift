@@ -38,6 +38,63 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
     var allowedTiers: [AccountTier]? = nil
     var createdAt: Date = Date()
     var lastUsedAt: Date? = nil
+    /// 是否保存该 Key 的请求与响应报文；关闭后只保留调用记录与用量统计。
+    var saveCaptures: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, code, enabled, maxRequests, usedRequests, expiresAt, requestsPerMinute
+        case allowedModels, allowedAccounts, allowedTiers, createdAt, lastUsedAt, saveCaptures
+    }
+
+    init(
+        id: String = UUID().uuidString,
+        label: String = SharedAPIKeys.defaultLabel,
+        code: String = "",
+        enabled: Bool = true,
+        maxRequests: Int64? = nil,
+        usedRequests: Int64 = 0,
+        expiresAt: Date? = nil,
+        requestsPerMinute: Int? = nil,
+        allowedModels: [String]? = nil,
+        allowedAccounts: [UUID]? = nil,
+        allowedTiers: [AccountTier]? = nil,
+        createdAt: Date = Date(),
+        lastUsedAt: Date? = nil,
+        saveCaptures: Bool = true
+    ) {
+        self.id = id
+        self.label = label
+        self.code = code
+        self.enabled = enabled
+        self.maxRequests = maxRequests
+        self.usedRequests = usedRequests
+        self.expiresAt = expiresAt
+        self.requestsPerMinute = requestsPerMinute
+        self.allowedModels = allowedModels
+        self.allowedAccounts = allowedAccounts
+        self.allowedTiers = allowedTiers
+        self.createdAt = createdAt
+        self.lastUsedAt = lastUsedAt
+        self.saveCaptures = saveCaptures
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? SharedAPIKeys.defaultLabel
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        maxRequests = try c.decodeIfPresent(Int64.self, forKey: .maxRequests)
+        usedRequests = try c.decodeIfPresent(Int64.self, forKey: .usedRequests) ?? 0
+        expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
+        requestsPerMinute = try c.decodeIfPresent(Int.self, forKey: .requestsPerMinute)
+        allowedModels = try c.decodeIfPresent([String].self, forKey: .allowedModels)
+        allowedAccounts = try c.decodeIfPresent([UUID].self, forKey: .allowedAccounts)
+        allowedTiers = try c.decodeIfPresent([AccountTier].self, forKey: .allowedTiers)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
+        saveCaptures = try c.decodeIfPresent(Bool.self, forKey: .saveCaptures) ?? true
+    }
 
     func status(at now: Date = Date()) -> SharedKeyStatus {
         if !enabled { return .disabled }

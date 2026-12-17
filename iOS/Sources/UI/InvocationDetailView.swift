@@ -161,6 +161,11 @@ struct InvocationDetailView: View {
                             .disabled(isArmingReplay)
                         }
                     }
+                } else if container.config.rawCaptureEnabled && !container.captureSavingEnabled(forKeyID: record.keyID) {
+                    Text(record.status == .active
+                        ? "该 Key 已关闭保存请求与响应，请求完成后仅保留调用记录。"
+                        : "该 Key 已关闭保存请求与响应，未保留本次报文。")
+                        .font(.caption).foregroundStyle(AppTheme.textSecondary)
                 } else if container.config.rawCaptureEnabled {
                     Text(record.status == .active ? "请求完成后可查看保存的请求与响应。" : "此请求暂无请求与响应记录。")
                         .font(.caption).foregroundStyle(AppTheme.textSecondary)

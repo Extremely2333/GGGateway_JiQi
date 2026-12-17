@@ -905,7 +905,8 @@ final class LocalHTTPServer: ObservableObject {
                     httpStatus: 200, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "", clientMerged: savedResponse,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             } catch {
                 let outcome = await handleGenerationFailure(
@@ -918,7 +919,8 @@ final class LocalHTTPServer: ObservableObject {
                     httpStatus: outcome.status, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "",
-                    errorMessage: outcome.message
+                    errorMessage: outcome.message,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             }
             return
@@ -1065,7 +1067,8 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: responseCapture?.describe(merged, truncated: truncated) ?? "",
                     clientMerged: clientMerged,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             } else {
                 var chunks: [GeminiDecodedChunk] = []
@@ -1100,7 +1103,8 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: responseCapture?.describe(merged) ?? "",
                     clientMerged: clientMerged,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             }
         } catch {
@@ -1117,7 +1121,8 @@ final class LocalHTTPServer: ObservableObject {
                 httpStatus: outcome.status, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                 reqHeaders: reqHeadersText, clientReqBody: req.body,
                 response: responseCapture, upstreamMerged: upMerged,
-                errorMessage: outcome.message
+                errorMessage: outcome.message,
+                keyID: trace.record.keyID, keyName: trace.record.keyName
             )
         }
     }
@@ -1188,7 +1193,8 @@ final class LocalHTTPServer: ObservableObject {
                     httpStatus: 200, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "", clientMerged: savedResponse,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             } catch {
                 let outcome = await handleGenerationFailure(
@@ -1201,7 +1207,8 @@ final class LocalHTTPServer: ObservableObject {
                     httpStatus: outcome.status, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "",
-                    errorMessage: outcome.message
+                    errorMessage: outcome.message,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             }
             return
@@ -1344,7 +1351,8 @@ final class LocalHTTPServer: ObservableObject {
                     httpStatus: 200, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: merged ?? "", clientMerged: merged.flatMap { $0.isEmpty ? nil : $0 },
-                    errorMessage: nil
+                    errorMessage: nil,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             } else {
                 var chunks: [GeminiDecodedChunk] = []
@@ -1373,7 +1381,8 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: mergedText,
                     clientMerged: mergedText.isEmpty ? nil : mergedText,
-                    errorMessage: nil
+                    errorMessage: nil,
+                    keyID: trace.record.keyID, keyName: trace.record.keyName
                 )
             }
         } catch {
@@ -1392,7 +1401,8 @@ final class LocalHTTPServer: ObservableObject {
                 httpStatus: outcome.status, startedAt: trace.startedAt, method: req.method, clientPath: req.path,
                 reqHeaders: reqHeadersText, clientReqBody: req.body,
                 response: responseCapture, upstreamMerged: upMerged,
-                errorMessage: outcome.message
+                errorMessage: outcome.message,
+                keyID: trace.record.keyID, keyName: trace.record.keyName
             )
         }
     }
@@ -1429,7 +1439,15 @@ final class LocalHTTPServer: ObservableObject {
             self?.ensureActiveInvocationVisible(id: id)
         }
         logger.info(kind.rawValue, "收到请求 [\(id)] model=\(record.model) stream=\(record.stream)")
-        return (trace, config.rawCaptureEnabled)
+        // 保存请求与响应需要同时满足全局开关与当前 Key 的隐私开关。
+        let captureEnabled = config.rawCaptureEnabled && (sharedKey?.saveCaptures ?? config.ownerSaveCaptures)
+        return (trace, captureEnabled)
+    }
+
+    private func captureSavingEnabled(keyID: String?) -> Bool {
+        guard config.rawCaptureEnabled else { return false }
+        if let keyID, let key = sharedKeys.key(withID: keyID) { return key.saveCaptures }
+        return config.ownerSaveCaptures
     }
 
     private nonisolated func saveControlCaptureIfNeeded(
@@ -1440,13 +1458,15 @@ final class LocalHTTPServer: ObservableObject {
         errorMessage: String?,
         invocation: InvocationTrace? = nil
     ) async {
-        guard await config.rawCaptureEnabled else { return }
+        let record = invocation?.snapshot
+        let keyID = record?.keyID
+        let keyName = record?.keyName ?? "管理员"
+        guard await captureSavingEnabled(keyID: keyID) else { return }
         let responseBody = response.encodedString(pretty: true)
         let reqBody = String(decoding: req.body, as: UTF8.self)
         let reqHeaders = formatSanitizedHeaders(req.headers)
         let method = req.method
         let path = req.path
-        let record = invocation?.snapshot
         let model = record?.model ?? ""
         RawTrafficStore.shared.saveCapture(
             invocationID: record?.id,
@@ -1462,7 +1482,9 @@ final class LocalHTTPServer: ObservableObject {
             clientRequestBody: reqBody,
             clientRawResponse: responseBody,
             clientMergedResponse: responseBody,
-            errorMessage: errorMessage
+            errorMessage: errorMessage,
+            keyID: keyID,
+            keyName: keyName
         )
     }
 
@@ -1482,9 +1504,11 @@ final class LocalHTTPServer: ObservableObject {
         response: ResponseCaptureBuffer?,
         upstreamMerged: String,
         clientMerged: String? = nil,
-        errorMessage: String?
+        errorMessage: String?,
+        keyID: String? = nil,
+        keyName: String = "管理员"
     ) async {
-        guard let capture, let response, await config.rawCaptureEnabled else { return }
+        guard let capture, let response, await captureSavingEnabled(keyID: keyID) else { return }
         let snap = capture.snapshot()
         let clientRaw = response.clientRawResponse
         let durationMs = Int(Date().timeIntervalSince(startedAt) * 1000)
@@ -1509,7 +1533,9 @@ final class LocalHTTPServer: ObservableObject {
             clientRawResponse: clientRaw,
             clientChunks: response.clientChunks,
             clientMergedResponse: clientMerged ?? (stream ? "" : clientRaw),
-            errorMessage: errorMessage
+            errorMessage: errorMessage,
+            keyID: keyID,
+            keyName: keyName
         )
     }
 

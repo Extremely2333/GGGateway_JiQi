@@ -164,6 +164,7 @@ struct ProxyConfig: Codable, Equatable, Sendable {
     var runtimeLogMaxStorageMB: Int = 100
     var runtimeLogRetentionDays: Int = 30
     var rawCaptureEnabled: Bool = false
+    var ownerSaveCaptures: Bool = true
     var rawCaptureMaxStorageMB: Int = 200
     var rawCaptureRetentionHours: Int = 168
     var routingStrategy: RoutingStrategy = .fillFirst
@@ -186,7 +187,7 @@ struct ProxyConfig: Codable, Equatable, Sendable {
         case port, bindIPv6Loopback, allowLANAccess, compatibleRoutes, localAPIKey, keepAliveEnabled
         case sseKeepaliveEnabled, tunnelPreHeaderKeepaliveEnabled, cloudflareTunnelEnabled, cloudflareTunnelConnections
         case keepAliveMode, hasAcceptedLocationKeepAliveDisclosure
-        case upstreamProxyHint, rawCaptureEnabled
+        case upstreamProxyHint, rawCaptureEnabled, ownerSaveCaptures
         case retainInvocationHistory, invocationMaxStorageMB, invocationRetentionDays
         case retainRuntimeLogs, runtimeLogMaxStorageMB, runtimeLogRetentionDays
         case rawCaptureMaxStorageMB, rawCaptureRetentionHours
@@ -222,6 +223,7 @@ struct ProxyConfig: Codable, Equatable, Sendable {
         runtimeLogMaxStorageMB = try c.decodeIfPresent(Int.self, forKey: .runtimeLogMaxStorageMB) ?? Self.default.runtimeLogMaxStorageMB
         runtimeLogRetentionDays = try c.decodeIfPresent(Int.self, forKey: .runtimeLogRetentionDays) ?? Self.default.runtimeLogRetentionDays
         rawCaptureEnabled = try c.decodeIfPresent(Bool.self, forKey: .rawCaptureEnabled) ?? false
+        ownerSaveCaptures = try c.decodeIfPresent(Bool.self, forKey: .ownerSaveCaptures) ?? true
         rawCaptureMaxStorageMB = try c.decodeIfPresent(Int.self, forKey: .rawCaptureMaxStorageMB) ?? Self.default.rawCaptureMaxStorageMB
         rawCaptureRetentionHours = try c.decodeIfPresent(Int.self, forKey: .rawCaptureRetentionHours) ?? Self.default.rawCaptureRetentionHours
         routingStrategy = (try? c.decode(String.self, forKey: .routingStrategy))

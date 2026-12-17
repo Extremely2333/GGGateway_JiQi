@@ -23,6 +23,8 @@ struct RawCaptureSummary: Identifiable, Codable, Equatable, Sendable {
     let protocolKind: String
     let model: String
     let accountLabel: String
+    let keyID: String?
+    let keyName: String
     let stream: Bool
     let httpStatus: Int
     let durationMs: Int
@@ -47,7 +49,9 @@ struct RawCaptureSummary: Identifiable, Codable, Equatable, Sendable {
         httpStatus: Int,
         durationMs: Int,
         byteSize: Int,
-        errorMessage: String?
+        errorMessage: String?,
+        keyID: String? = nil,
+        keyName: String = "管理员"
     ) {
         self.id = id
         self.invocationID = invocationID
@@ -58,6 +62,8 @@ struct RawCaptureSummary: Identifiable, Codable, Equatable, Sendable {
         self.protocolKind = protocolKind
         self.model = model
         self.accountLabel = accountLabel
+        self.keyID = keyID
+        self.keyName = keyName
         self.stream = stream
         self.httpStatus = httpStatus
         self.durationMs = durationMs
@@ -76,6 +82,8 @@ struct RawCaptureSummary: Identifiable, Codable, Equatable, Sendable {
         protocolKind = try c.decode(String.self, forKey: .protocolKind)
         model = try c.decode(String.self, forKey: .model)
         accountLabel = try c.decodeIfPresent(String.self, forKey: .accountLabel) ?? ""
+        keyID = try c.decodeIfPresent(String.self, forKey: .keyID)
+        keyName = try c.decodeIfPresent(String.self, forKey: .keyName) ?? "管理员"
         stream = try c.decode(Bool.self, forKey: .stream)
         httpStatus = try c.decode(Int.self, forKey: .httpStatus)
         durationMs = try c.decode(Int.self, forKey: .durationMs)
@@ -94,6 +102,8 @@ struct RawCaptureEntry: Identifiable, Codable, Sendable {
     let protocolKind: String
     let model: String
     let accountLabel: String
+    let keyID: String?
+    let keyName: String
     let stream: Bool
     let httpStatus: Int
     let durationMs: Int
@@ -134,7 +144,9 @@ struct RawCaptureEntry: Identifiable, Codable, Sendable {
         clientChunks: [String],
         clientMergedResponse: String,
         errorMessage: String?,
-        byteSize: Int
+        byteSize: Int,
+        keyID: String? = nil,
+        keyName: String = "管理员"
     ) {
         self.id = id
         self.invocationID = invocationID
@@ -145,6 +157,8 @@ struct RawCaptureEntry: Identifiable, Codable, Sendable {
         self.protocolKind = protocolKind
         self.model = model
         self.accountLabel = accountLabel
+        self.keyID = keyID
+        self.keyName = keyName
         self.stream = stream
         self.httpStatus = httpStatus
         self.durationMs = durationMs
@@ -173,6 +187,8 @@ struct RawCaptureEntry: Identifiable, Codable, Sendable {
         protocolKind = try c.decode(String.self, forKey: .protocolKind)
         model = try c.decode(String.self, forKey: .model)
         accountLabel = try c.decodeIfPresent(String.self, forKey: .accountLabel) ?? ""
+        keyID = try c.decodeIfPresent(String.self, forKey: .keyID)
+        keyName = try c.decodeIfPresent(String.self, forKey: .keyName) ?? "管理员"
         stream = try c.decode(Bool.self, forKey: .stream)
         httpStatus = try c.decode(Int.self, forKey: .httpStatus)
         durationMs = try c.decode(Int.self, forKey: .durationMs)
@@ -274,7 +290,9 @@ final class RawTrafficStore: ObservableObject, @unchecked Sendable {
         clientRawResponse: String,
         clientChunks: [String] = [],
         clientMergedResponse: String = "",
-        errorMessage: String?
+        errorMessage: String?,
+        keyID: String? = nil,
+        keyName: String = "管理员"
     ) {
         let now = Date()
         queue.async { [self] in
@@ -319,7 +337,9 @@ final class RawTrafficStore: ObservableObject, @unchecked Sendable {
                 clientChunks: trimmedCliChunks,
                 clientMergedResponse: CaptureText.limited(clientMergedResponse, to: CaptureText.fieldByteLimit),
                 errorMessage: errorMessage.map(DiagnosticRedaction.sanitize),
-                byteSize: 0
+                byteSize: 0,
+                keyID: keyID,
+                keyName: keyName
             )
 
             guard let finalData = try? encoder.encode(entry),
@@ -482,7 +502,8 @@ final class RawTrafficStore: ObservableObject, @unchecked Sendable {
             id: entry.id, invocationID: entry.invocationID, createdAt: entry.createdAt, category: entry.category, method: entry.method,
             clientPath: entry.clientPath, protocolKind: entry.protocolKind, model: entry.model,
             accountLabel: entry.accountLabel, stream: entry.stream, httpStatus: entry.httpStatus,
-            durationMs: entry.durationMs, byteSize: diskSize, errorMessage: entry.errorMessage
+            durationMs: entry.durationMs, byteSize: diskSize, errorMessage: entry.errorMessage,
+            keyID: entry.keyID, keyName: entry.keyName
         )
     }
 

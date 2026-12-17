@@ -426,7 +426,7 @@ final class MakerSuiteClient: @unchecked Sendable {
         let cleaned = rawText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^\\)\\]\\}'\\s*", with: "", options: .regularExpression)
-        if currentConfig().rawCaptureEnabled {
+        if currentConfig().rawCaptureEnabled && currentConfig().ownerSaveCaptures {
             RawTrafficStore.shared.saveCapture(
                 category: .control,
                 method: "POST",

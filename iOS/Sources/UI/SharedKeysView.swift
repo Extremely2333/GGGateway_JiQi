@@ -123,6 +123,7 @@ struct SharedKeysView: View {
                 metadataRow("速率限制", value: key.requestsPerMinute.map { "\($0) 次/分" } ?? "不限")
                 metadataRow("账号权限", value: accountScopeSummary(key))
                 metadataRow("模型权限", value: modelScopeSummary(key))
+                metadataRow("请求与响应", value: key.saveCaptures ? "保存" : "不保存")
             }
 
             HStack(spacing: 10) {
@@ -229,6 +230,7 @@ private struct SharedKeyEditorSheet: View {
     @State private var restrictModels: Bool = false
     @State private var selectedModels: Set<String> = []
     @State private var modelSearch: String = ""
+    @State private var saveCaptures: Bool = true
 
     @State private var showDeleteConfirm = false
     @State private var showRegenerateConfirm = false
@@ -257,6 +259,7 @@ private struct SharedKeyEditorSheet: View {
         NavigationStack {
             Form {
                 basicSection
+                captureSection
                 if let existing = existingKey {
                     keyActionsSection(existing)
                 }
@@ -338,6 +341,17 @@ private struct SharedKeyEditorSheet: View {
                 .listRowBackground(AppTheme.surface)
             Toggle("启用此 Key", isOn: $enabled)
                 .listRowBackground(AppTheme.surface)
+        }
+    }
+
+    private var captureSection: some View {
+        Section {
+            Toggle("保存请求与响应", isOn: $saveCaptures)
+                .listRowBackground(AppTheme.surface)
+        } header: {
+            Text("请求与响应")
+        } footer: {
+            Text("关闭后该 Key 的请求只保留调用记录与用量，不保存请求与响应报文，节省空间并保护隐私。")
         }
     }
 
@@ -547,6 +561,7 @@ private struct SharedKeyEditorSheet: View {
         guard let existing = existingKey else { return }
         label = existing.label
         enabled = existing.enabled
+        saveCaptures = existing.saveCaptures
         if let max = existing.maxRequests {
             limitRequests = true
             maxRequestsText = String(max)
@@ -609,6 +624,7 @@ private struct SharedKeyEditorSheet: View {
                 copy.allowedAccounts = allowedAccounts
                 copy.allowedTiers = allowedTiers
                 copy.allowedModels = allowedModels
+                copy.saveCaptures = saveCaptures
                 return copy
             }
             onMessage("已保存分享 Key")
@@ -623,7 +639,8 @@ private struct SharedKeyEditorSheet: View {
                     requestsPerMinute: rpm,
                     allowedModels: allowedModels,
                     allowedAccounts: allowedAccounts,
-                    allowedTiers: allowedTiers
+                    allowedTiers: allowedTiers,
+                    saveCaptures: saveCaptures
                 )
             }
             UIPasteboard.general.string = created.code

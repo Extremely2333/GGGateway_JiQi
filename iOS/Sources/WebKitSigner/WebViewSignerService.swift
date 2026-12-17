@@ -1344,7 +1344,10 @@ final class WebViewSignerPool: ObservableObject {
             self.markVerificationRequired(for: id, revision: current.modelCatalogRevision, message: message)
         }
         inst.onIdle = { [weak self] in self?.trimLRUIfNeeded() }
-        inst.isRawCaptureEnabled = { [weak self] in self?.config.rawCaptureEnabled ?? false }
+        inst.isRawCaptureEnabled = { [weak self] in
+            guard let self else { return false }
+            return self.config.rawCaptureEnabled && self.config.ownerSaveCaptures
+        }
         inst.resolveAccountLabel = { [weak self] in self?.profile(for: id)?.label ?? profile.label }
         instances[id] = inst
         signerStatusObservers[id] = inst.objectWillChange.sink { [weak self, weak inst] _ in

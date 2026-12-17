@@ -5,7 +5,7 @@
 > 在 [GGGateway](https://github.com/GoldenglowMeow/GGGateway) 的基础上，经原作者授权修改。
 > 保留原版的全部网关能力，重点新增 **分享 Key（分 Key）**、**模型名称自定义**、**自定义主题** 与 **响应补发**。
 
-`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.6`　`GNU AGPL-3.0`
+`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.7`　`GNU AGPL-3.0`
 
 ---
 
@@ -13,7 +13,7 @@
 
 GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转换为标准的 **OpenAI / Gemini** 接口，可本机、局域网或通过 Cloudflare Tunnel 公网调用。
 
-本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.6 / iOS v0.1.0**。
+本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.7 / iOS v0.1.1**。
 - **iPhone**：原生底部标签栏（`TabView`）紧凑布局。
 - **iPad**：自适应侧边栏分栏导航（`NavigationSplitView`）、概览与模型目录双列卡片网格、支持分屏（Split View / Slide Over）与全方向旋转。
 
@@ -68,14 +68,23 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 - 仅支持保存完整、未截断、HTTP 200 的对话响应；同一时间只保留一条补发，命中后自动失效，可手动取消。
 - 注意：补发按协议与传输方式（如 OpenAI 流式 / 非流式）匹配，**不按模型匹配**，请确认下一次调用就是目标请求。
 
-### 5. 调用记录增强
+### 5. 按 Key 保存请求与响应（隐私隔离）
+
+入口：**设置 → 请求与响应 → 按 Key 保存**，也可在 **设置 → Key → 编辑分享 Key** 中单独开关。
+
+- 可为管理员 Key 和每把分享 Key 单独设置是否保存请求与响应报文；总开关仍在「设置 → 请求与响应」。
+- 关闭某把 Key 后，该 Key 的新请求仍会保留调用记录和用量统计，但不会保存请求与响应报文，已有数据不受影响。
+- 适合把 Key 分给他人时使用：不需要保留对方请求内容，既节省存储空间，也避免保存对方的隐私数据。
+- 「记录 → 请求与响应」会按 Key 分组展示（可折叠），每个分组显示条数及该 Key 是否已关闭保存。
+
+### 6. 调用记录增强
 
 - 调用记录按 Key 分组展示（管理员主 Key 与各分享 Key 分别成组），默认收起，可展开查看。
 - 分享 Key 的调用会显示 Key 名称；条目详情中也会记录对应的 Key。
 - 搜索支持按 Key、模型、账号、请求 ID、报错查找。
 - 开启「保存请求与响应」后，可在调用详情中直接查看报文或设置补发。
 
-### 6. 其他调整
+### 7. 其他调整
 
 - 应用显示名改为 **GGGateway_JiQi**。
 - 当前发布包使用包名 `com.gggateway.app.dev`，可与原版 `com.gggateway.app` 同时安装、数据隔离。

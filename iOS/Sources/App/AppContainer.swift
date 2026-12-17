@@ -54,6 +54,12 @@ final class AppContainer: ObservableObject {
     let tunnel: CloudflareTunnelClient
     let keepAlive: BackgroundKeepAlive
 
+    /// 当前 Key 的请求与响应保存开关（不含全局开关）。
+    func captureSavingEnabled(forKeyID keyID: String?) -> Bool {
+        if let keyID, let key = sharedKeys.key(withID: keyID) { return key.saveCaptures }
+        return config.ownerSaveCaptures
+    }
+
     private let tunnelSnapshot = TunnelRuntimeSnapshot()
     private var activeTunnelToken: String?
     private var activeTunnelConnections: Int = 0

@@ -1114,8 +1114,14 @@ private struct SettingsLogsView: View {
 
 private struct SettingsCapturesView: View {
     @EnvironmentObject private var container: AppContainer
+    @EnvironmentObject private var sharedKeys: SharedKeyStore
     @State private var showsClearConfirmation = false
     @State private var toastMessage: TransientMessage?
+
+    private func maskedKeyCode(_ code: String) -> String {
+        guard code.count > 12 else { return code }
+        return "\(code.prefix(9))••••\(code.suffix(4))"
+    }
 
     var body: some View {
         Form {
@@ -1144,6 +1150,42 @@ private struct SettingsCapturesView: View {
                 Text("保存策略")
             } footer: {
                 Text("开启后保存请求与响应报文，可在「记录 → 请求与响应」查看。超过存储或保留上限时，最旧的记录会自动清理。")
+            }
+
+            Section {
+                Toggle("管理员 Key", isOn: $container.config.ownerSaveCaptures)
+                    .listRowBackground(AppTheme.surface)
+                ForEach(sharedKeys.keys) { key in
+                    Toggle(isOn: Binding(
+                        get: { sharedKeys.key(withID: key.id)?.saveCaptures ?? key.saveCaptures },
+                        set: { enabled in
+                            sharedKeys.updateKey(id: key.id) { current in
+                                var copy = current
+                                copy.saveCaptures = enabled
+                                return copy
+                            }
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(key.label)
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text("分享 Key · \(maskedKeyCode(key.code))")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                    }
+                    .listRowBackground(AppTheme.surface)
+                }
+                if sharedKeys.keys.isEmpty {
+                    Text("还没有分享 Key，可在「设置 → Key」中创建。")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .listRowBackground(AppTheme.surface)
+                }
+            } header: {
+                Text("按 Key 保存")
+            } footer: {
+                Text("关闭某把 Key 后，该 Key 的新请求不会保存请求与响应报文（仍保留调用记录和用量统计），已有数据不受影响，可用于节省空间并保护分享对象的隐私。")
             }
 
             Section("存储占用") {

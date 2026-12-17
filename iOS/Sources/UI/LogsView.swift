@@ -6,6 +6,7 @@ struct LogsView: View {
     @EnvironmentObject private var container: AppContainer
     @EnvironmentObject private var logger: DiagnosticLogger
     @EnvironmentObject private var rawCaptures: RawTrafficStore
+    @EnvironmentObject private var sharedKeys: SharedKeyStore
 
     @Binding var selectedSection: LogSection
     @Binding var invocationFilter: InvocationHistoryFilter
@@ -17,6 +18,7 @@ struct LogsView: View {
     @State private var isClosingSearch = false
     @State private var runtimeSearchText = ""
     @State private var captureSearchText = ""
+    @State private var collapsedCaptureKeys: Set<String> = []
     @State private var copiedHint: TransientMessage?
     @State private var selectedLaunchID: UUID?
     @State private var archive: ArchivedLogs?
@@ -123,7 +125,60 @@ struct LogsView: View {
             if q.isEmpty { return true }
             return item.model.lowercased().contains(q) ||
                 item.protocolKind.lowercased().contains(q) ||
-                item.clientPath.lowercased().contains(q)
+                item.clientPath.lowercased().contains(q) ||
+                captureKeyTitle(item).lowercased().contains(q)
+        }
+    }
+
+    private static let ownerCaptureKeyID = "__owner__"
+
+    private struct CaptureKeyGroup: Identifiable {
+        let id: String
+        let title: String
+        let isShared: Bool
+        let items: [RawCaptureSummary]
+        let saving: Bool
+    }
+
+    private func captureKeyTitle(_ item: RawCaptureSummary) -> String {
+        if let keyID = item.keyID, !keyID.isEmpty {
+            let resolved = sharedKeys.key(withID: keyID)?.label.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !resolved.isEmpty { return resolved }
+            let stored = item.keyName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return stored.isEmpty || stored == "管理员" ? "已删除 Key" : stored
+        }
+        let stored = item.keyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return stored.isEmpty ? "管理员" : stored
+    }
+
+    private func groupCapturesByKey(_ items: [RawCaptureSummary]) -> [CaptureKeyGroup] {
+        var order: [String] = []
+        var buckets: [String: [RawCaptureSummary]] = [:]
+        for item in items {
+            let id = item.keyID?.isEmpty == false ? item.keyID! : Self.ownerCaptureKeyID
+            if buckets[id] == nil {
+                order.append(id)
+                buckets[id] = []
+            }
+            buckets[id]?.append(item)
+        }
+        return order.map { id in
+            let items = buckets[id] ?? []
+            let isShared = id != Self.ownerCaptureKeyID
+            let title = items.first.map(captureKeyTitle) ?? (isShared ? "已删除 Key" : "管理员")
+            let saving: Bool
+            if isShared {
+                saving = sharedKeys.key(withID: id)?.saveCaptures ?? true
+            } else {
+                saving = container.config.ownerSaveCaptures
+            }
+            return CaptureKeyGroup(id: id, title: title, isShared: isShared, items: items, saving: saving)
+        }.sorted { lhs, rhs in
+            if lhs.id == Self.ownerCaptureKeyID { return rhs.id != Self.ownerCaptureKeyID }
+            if rhs.id == Self.ownerCaptureKeyID { return false }
+            let cmp = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+            if cmp == .orderedSame { return lhs.id < rhs.id }
+            return cmp == .orderedAscending
         }
     }
 
@@ -528,7 +583,7 @@ struct LogsView: View {
                 Text(container.config.rawCaptureEnabled ? "当前分类下暂无请求与响应" : "请求与响应保存已关闭")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.textPrimary)
-                Text(container.config.rawCaptureEnabled ? "发送请求后会在这里展示原始报文" : "可在「设置 → 请求与响应」中开启保存。")
+                Text(container.config.rawCaptureEnabled ? "发送请求后会在这里按 Key 分开展示原始报文" : "可在「设置 → 请求与响应」中开启保存。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                 Spacer()
@@ -537,11 +592,11 @@ struct LogsView: View {
             .background(AppTheme.background)
         } else {
             let items = filteredCaptures
-            let dayGroups = GatewayTime.groupByDay(items, date: \.createdAt)
+            let keyGroups = groupCapturesByKey(items)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("共 \(items.count.formatted()) 条")
+                        Text("共 \(items.count.formatted()) 条 · \(keyGroups.count) 把 Key")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer()
@@ -553,32 +608,82 @@ struct LogsView: View {
                     .padding(.top, 2)
                     .padding(.bottom, 4)
 
-                    ForEach(dayGroups) { group in
-                        Section {
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(group.items) { item in
-                                    if item.id != group.items.first?.id { Divider().padding(.horizontal, 12) }
-                                    Button {
-                                        selectedCapture = item
-                                    } label: {
-                                        rawCaptureRow(item)
-                                            .padding(12)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .contentShape(Rectangle())
+                    ForEach(keyGroups) { keyGroup in
+                        let isCollapsed = collapsedCaptureKeys.contains(keyGroup.id)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    if isCollapsed {
+                                        collapsedCaptureKeys.remove(keyGroup.id)
+                                    } else {
+                                        collapsedCaptureKeys.insert(keyGroup.id)
                                     }
-                                    .buttonStyle(.plain)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: keyGroup.isShared ? "key.fill" : "person.badge.shield.checkmark.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(keyGroup.isShared ? accentColor : AppTheme.textSecondary)
+                                    Text(keyGroup.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text("\(keyGroup.items.count) 条")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                    if !keyGroup.saving {
+                                        Text("不保存")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(AppTheme.danger)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if !isCollapsed {
+                                Divider().padding(.horizontal, 12)
+                                let dayGroups = GatewayTime.groupByDay(keyGroup.items, date: \.createdAt)
+                                ForEach(dayGroups) { group in
+                                    HStack {
+                                        Text(GatewayTime.dayHeader(group.day))
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                        Spacer()
+                                        Text("\(group.items.count) 条")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(AppTheme.textMuted)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.top, 8)
+                                    .padding(.bottom, 4)
+
+                                    ForEach(group.items) { item in
+                                        if item.id != group.items.first?.id {
+                                            Divider().padding(.horizontal, 12)
+                                        }
+                                        Button {
+                                            selectedCapture = item
+                                        } label: {
+                                            rawCaptureRow(item)
+                                                .padding(12)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
                             }
-                            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius))
-                            .overlay(RoundedRectangle(cornerRadius: AppTheme.cardRadius).strokeBorder(AppTheme.hairline))
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 6)
-                        } header: {
-                            StickyDateHeader(
-                                title: GatewayTime.dayHeader(group.day),
-                                count: group.items.count
-                            )
                         }
+                        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.cardRadius))
+                        .overlay(RoundedRectangle(cornerRadius: AppTheme.cardRadius).strokeBorder(AppTheme.hairline))
+                        .padding(.horizontal, 16)
                     }
                 }
                 .padding(.bottom, 16)
@@ -684,6 +789,11 @@ struct RawCaptureDetailView: View {
     let summary: RawCaptureSummary
     var linksToInvocation = true
 
+    private var captureKeyBadge: String {
+        let key = summary.keyName.isEmpty ? "管理员" : summary.keyName
+        return summary.accountLabel.isEmpty ? "Key：\(key)" : "Key：\(key) · \(summary.accountLabel)"
+    }
+
     @State private var entry: RawCaptureEntry?
     @State private var selectedTab: DetailTab = .request
     @State private var requestSource: RequestSource = .client
@@ -728,17 +838,15 @@ struct RawCaptureDetailView: View {
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(AppTheme.textSecondary)
-                HStack {
+                HStack(spacing: 8) {
                     Text(GatewayTime.fullDateTime(summary.createdAt))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
-                    if !summary.accountLabel.isEmpty {
-                        Text(summary.accountLabel)
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .lineLimit(1)
-                    }
+                    Text(captureKeyBadge)
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
                 }
                 if linksToInvocation, let id = summary.invocationID {
                     NavigationLink {
