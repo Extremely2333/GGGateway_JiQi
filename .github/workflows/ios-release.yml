@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - "ios-v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,15 +13,30 @@ permissions:
 jobs:
   release:
     name: iOS Release
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: iOS
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          if [[ -d /Applications/Xcode_26.3.app ]]; then
+            dev="/Applications/Xcode_26.3.app/Contents/Developer"
+          else
+            app=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [[ -z "$app" ]]; then
+              echo "::error::No Xcode installation found on runner."
+              exit 1
+            fi
+            dev="$app/Contents/Developer"
+          fi
+          echo "DEVELOPER_DIR=${dev}" >> "$GITHUB_ENV"
+          echo "Selected DEVELOPER_DIR=${dev}"
 
       - name: Guard against private dev workflow files in public repo
         run: |
@@ -29,20 +45,26 @@ jobs:
             exit 1
           fi
 
-      - name: Verify release tag matches MARKETING_VERSION
+      - name: Resolve and verify release tag
         run: |
           set -euo pipefail
           version=$(sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"?([^"]+)"?/\1/p' project.yml | head -n 1)
+          if [[ -z "$version" ]]; then
+            echo "::error::Missing MARKETING_VERSION in project.yml."
+            exit 1
+          fi
           expected_tag="ios-v${version}"
-          if [[ -z "$version" || "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match iOS MARKETING_VERSION $version (expected $expected_tag)."
             exit 1
           fi
+          echo "RELEASE_TAG=${expected_tag}" >> "$GITHUB_ENV"
+          echo "Release tag resolved: ${expected_tag} (event: ${GITHUB_EVENT_NAME}, ref: ${GITHUB_REF_NAME})"
 
       - name: Verify shared icon sync
         run: |
           cmp -s ../shared/assets/AppIcon.png Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png || {
-            echo "::error::iOS AppIcon.png differs from shared/assets/AppIcon.png"
+            echo "::error::iOS AppIcon.png differs from shared/assets/AppIcon.png."
             exit 1
           }
 
@@ -156,6 +178,7 @@ jobs:
         id: package_ipa
         run: |
           set -euo pipefail
+          mkdir -p build
           xcodebuild \
             -project GGGateway.xcodeproj \
             -scheme GGGateway \
@@ -182,9 +205,9 @@ jobs:
             echo "::error::Release IPA Display Name must be 'GGGateway_JiQi' (got $DISPLAY_NAME)."
             exit 1
           fi
-          EXPECTED_TAG="ios-v${APP_VERSION}"
-          if [[ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match iOS MARKETING_VERSION $APP_VERSION (expected $EXPECTED_TAG)."
+          EXPECTED_TAG="${RELEASE_TAG:-ios-v${APP_VERSION}}"
+          if [[ "ios-v${APP_VERSION}" != "$EXPECTED_TAG" ]]; then
+            echo "::error::Release tag $EXPECTED_TAG does not match iOS version $APP_VERSION."
             exit 1
           fi
           plutil -extract NSLocalNetworkUsageDescription raw "$APP_PATH/Info.plist" >/dev/null
@@ -209,17 +232,12 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE"
           version="${{ steps.package_ipa.outputs.version }}"
-          tag="$GITHUB_REF_NAME"
+          tag="${RELEASE_TAG}"
           ipa_path="${{ steps.package_ipa.outputs.ipa_path }}"
-          if is_draft=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null); then
-            if [[ "$is_draft" == "true" ]]; then
-              gh release upload "$tag" "$ipa_path" --clobber
-            else
-              gh release upload "$tag" "$ipa_path"
-            fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ipa_path" --clobber
           else
             gh release create "$tag" "$ipa_path" \
-              --verify-tag \
               --title "iOS v${version}" \
               --generate-notes
           fi
