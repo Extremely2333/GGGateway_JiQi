@@ -926,8 +926,11 @@ final class LocalHTTPServer: ObservableObject {
             return
         }
 
-        let accountFilter: (@Sendable (AccountProfile) -> Bool)? = sharedKey.map { key in
-            { account in key.allowsAccount(account) }
+        let accountFilter: (@Sendable (AccountProfile) -> Bool)?
+        if let sharedKey {
+            accountFilter = { account in sharedKey.allowsAccount(account) }
+        } else {
+            accountFilter = nil
         }
 
         var sseHeadersSent = false
@@ -1214,8 +1217,11 @@ final class LocalHTTPServer: ObservableObject {
             return
         }
 
-        let accountFilter: (@Sendable (AccountProfile) -> Bool)? = sharedKey.map { key in
-            { account in key.allowsAccount(account) }
+        let accountFilter: (@Sendable (AccountProfile) -> Bool)?
+        if let sharedKey {
+            accountFilter = { account in sharedKey.allowsAccount(account) }
+        } else {
+            accountFilter = nil
         }
 
         var streamHeadersSent = false
