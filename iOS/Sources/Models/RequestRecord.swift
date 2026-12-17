@@ -355,6 +355,8 @@ final class InvocationTrace: @unchecked Sendable {
     var snapshot: RequestRecord { lock.withLock { record } }
     var elapsedMs: Int { elapsedProvider() }
     var accountLabel: String { lock.withLock { record.accountLabel } }
+    var keyID: String? { lock.withLock { record.keyID } }
+    var keyName: String { lock.withLock { record.keyName } }
 
     func enableQuotaTracking() {
         lock.withLock {

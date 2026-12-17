@@ -906,7 +906,7 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "", clientMerged: savedResponse,
                     errorMessage: nil,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             } catch {
                 let outcome = await handleGenerationFailure(
@@ -920,7 +920,7 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "",
                     errorMessage: outcome.message,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             }
             return
@@ -1068,7 +1068,7 @@ final class LocalHTTPServer: ObservableObject {
                     response: responseCapture, upstreamMerged: responseCapture?.describe(merged, truncated: truncated) ?? "",
                     clientMerged: clientMerged,
                     errorMessage: nil,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             } else {
                 var chunks: [GeminiDecodedChunk] = []
@@ -1104,7 +1104,7 @@ final class LocalHTTPServer: ObservableObject {
                     response: responseCapture, upstreamMerged: responseCapture?.describe(merged) ?? "",
                     clientMerged: clientMerged,
                     errorMessage: nil,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             }
         } catch {
@@ -1122,7 +1122,7 @@ final class LocalHTTPServer: ObservableObject {
                 reqHeaders: reqHeadersText, clientReqBody: req.body,
                 response: responseCapture, upstreamMerged: upMerged,
                 errorMessage: outcome.message,
-                keyID: trace.record.keyID, keyName: trace.record.keyName
+                keyID: trace.keyID, keyName: trace.keyName
             )
         }
     }
@@ -1194,7 +1194,7 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "", clientMerged: savedResponse,
                     errorMessage: nil,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             } catch {
                 let outcome = await handleGenerationFailure(
@@ -1208,7 +1208,7 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: "",
                     errorMessage: outcome.message,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             }
             return
@@ -1352,7 +1352,7 @@ final class LocalHTTPServer: ObservableObject {
                     reqHeaders: reqHeadersText, clientReqBody: req.body,
                     response: responseCapture, upstreamMerged: merged ?? "", clientMerged: merged.flatMap { $0.isEmpty ? nil : $0 },
                     errorMessage: nil,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             } else {
                 var chunks: [GeminiDecodedChunk] = []
@@ -1382,7 +1382,7 @@ final class LocalHTTPServer: ObservableObject {
                     response: responseCapture, upstreamMerged: mergedText,
                     clientMerged: mergedText.isEmpty ? nil : mergedText,
                     errorMessage: nil,
-                    keyID: trace.record.keyID, keyName: trace.record.keyName
+                    keyID: trace.keyID, keyName: trace.keyName
                 )
             }
         } catch {
@@ -1402,7 +1402,7 @@ final class LocalHTTPServer: ObservableObject {
                 reqHeaders: reqHeadersText, clientReqBody: req.body,
                 response: responseCapture, upstreamMerged: upMerged,
                 errorMessage: outcome.message,
-                keyID: trace.record.keyID, keyName: trace.record.keyName
+                keyID: trace.keyID, keyName: trace.keyName
             )
         }
     }
