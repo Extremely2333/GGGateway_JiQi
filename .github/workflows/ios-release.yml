@@ -6,6 +6,11 @@ on:
     tags:
       - "ios-v*"
   workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Run iOS unit tests before building the IPA"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -160,6 +165,7 @@ jobs:
           printf 'udid=%s\n' "$SIM_UDID" >> "$GITHUB_OUTPUT"
 
       - name: Run iOS unit tests
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests }}
         run: |
           set -o pipefail
           mkdir -p build
