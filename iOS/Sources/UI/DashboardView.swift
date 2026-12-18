@@ -21,6 +21,7 @@ struct DashboardView: View {
     @State private var message: TransientMessage?
     @State private var selectedInvocation: RequestRecord?
     @State private var isHeaderCollapsed = false
+    @State private var showTutorial = false
     @ScaledMetric(relativeTo: .largeTitle) private var brandTitleSize: CGFloat = 32
 
     private static let scrollCoordinateSpace = "dashboardScroll"
@@ -66,6 +67,7 @@ struct DashboardView: View {
                             VStack(alignment: .leading, spacing: 18) {
                                 serviceCard
                                 quickActions
+                                tutorialCard
                             }
                             .frame(maxWidth: .infinity)
 
@@ -78,6 +80,7 @@ struct DashboardView: View {
                     } else {
                         serviceCard
                         quickActions
+                        tutorialCard
                         accountSummary
                         recentInvocations
                     }
@@ -471,6 +474,40 @@ struct DashboardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private var tutorialCard: some View {
+        Button {
+            showTutorial = true
+        } label: {
+            SurfaceCard(padding: 14) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "book.fill")
+                        .font(.title3)
+                        .foregroundStyle(AppTheme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("教程")
+                            .font(.headline)
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("额度规则、子 Key 分发、Cloudflare Tunnel、客户端接入与常见问题")
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $showTutorial) {
+            TutorialView()
+                .appPresentationTheme()
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     private var quickActions: some View {

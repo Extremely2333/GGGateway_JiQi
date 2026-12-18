@@ -144,4 +144,29 @@ final class SharedKeysTests: XCTestCase {
             sharedAPIKeys: [key]
         ))
     }
+
+    func testInputContextLimitNormalizationAndEstimator() throws {
+        XCTAssertEqual(InputContextEstimator.estimateTextTokens("你好"), 2)
+        XCTAssertEqual(InputContextEstimator.estimateTextTokens("abcd"), 1)
+        XCTAssertEqual(InputContextEstimator.estimateTextTokens("你好world"), 4)
+        XCTAssertEqual(InputContextEstimator.estimateTextTokens(""), 0)
+
+        XCTAssertEqual(SharedAPIKey(maxInputTokens: 4096).normalized().maxInputTokens, 4096)
+        XCTAssertNil(SharedAPIKey(maxInputTokens: 0).normalized().maxInputTokens)
+        XCTAssertNil(SharedAPIKey(maxInputTokens: -1).normalized().maxInputTokens)
+        XCTAssertEqual(SharedAPIKey(maxInputTokens: 20_000_000).normalized().maxInputTokens, InputContextEstimator.maxInputTokens)
+
+        let body = try JSONValue.parse("""
+        {"systemInstruction":{"parts":[{"text":"sys"}]},"contents":[{"parts":[{"text":"你好"},{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}],"tools":[{"functionDeclarations":[{"name":"lookup","description":"find"}]}]}
+        """)
+        XCTAssertGreaterThan(InputContextEstimator.estimateGemini(body), 260)
+        let small = try JSONValue.parse("""{"contents":[{"parts":[{"text":"你好你好你好"}]}]}""")
+        let tiny = try JSONValue.parse("""{"contents":[{"parts":[{"text":"hi"}]}]}""")
+        XCTAssertGreaterThan(InputContextEstimator.estimateGemini(small), 4)
+        XCTAssertLessThanOrEqual(InputContextEstimator.estimateGemini(tiny), 4)
+        XCTAssertEqual(
+            InputContextEstimator.rejectionMessage(estimated: 7, limit: 4),
+            "输入上下文过长：估算约 7 tokens，超过该分享 Key 的上限 4 tokens（未请求上游，不消耗额度）。"
+        )
+    }
 }

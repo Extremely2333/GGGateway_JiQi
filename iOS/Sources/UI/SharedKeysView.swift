@@ -121,6 +121,7 @@ struct SharedKeysView: View {
                 metadataRow("调用次数", value: usageSummary(key))
                 metadataRow("有效期", value: expirySummary(key))
                 metadataRow("速率限制", value: key.requestsPerMinute.map { "\($0) 次/分" } ?? "不限")
+                metadataRow("输入上下文", value: key.maxInputTokens.map { "\($0) tokens" } ?? "不限")
                 metadataRow("账号权限", value: accountScopeSummary(key))
                 metadataRow("模型权限", value: modelScopeSummary(key))
                 metadataRow("请求与响应", value: key.saveCaptures ? "保存" : "不保存")
@@ -224,6 +225,8 @@ private struct SharedKeyEditorSheet: View {
     @State private var expiresAt: Date = Date().addingTimeInterval(24 * 3600)
     @State private var limitRPM: Bool = false
     @State private var rpmText: String = "20"
+    @State private var limitInputContext: Bool = false
+    @State private var maxInputTokensText: String = "128000"
     @State private var accountScope: AccountScopeMode = .all
     @State private var selectedTiers: Set<AccountTier> = [.free, .pro, .ultra]
     @State private var selectedAccounts: Set<UUID> = []
@@ -266,6 +269,7 @@ private struct SharedKeyEditorSheet: View {
                 quotaSection
                 expirySection
                 rateLimitSection
+                inputContextSection
                 accountPermissionSection
                 modelPermissionSection
                 if let validationError {
@@ -465,6 +469,28 @@ private struct SharedKeyEditorSheet: View {
         }
     }
 
+    private var inputContextSection: some View {
+        Section {
+            Toggle("限制输入上下文", isOn: $limitInputContext)
+                .listRowBackground(AppTheme.surface)
+            if limitInputContext {
+                HStack {
+                    Text("输入上限（tokens）")
+                    Spacer()
+                    TextField("128000", text: $maxInputTokensText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 140)
+                }
+                .listRowBackground(AppTheme.surface)
+            }
+        } header: {
+            Text("输入上下文")
+        } footer: {
+            Text("按估算 tokens 计：中文约 1 字 = 1 token，英文/数字约 4 字符 = 1 token，图片/文件每份约 258 tokens，工具定义也计入。超过上限时本地直接拒绝，不请求上游、不扣分享 Key 次数；关闭开关即不限制。")
+        }
+    }
+
     private var accountPermissionSection: some View {
         Section("账号权限") {
             Picker("允许使用的账号", selection: $accountScope) {
@@ -574,6 +600,10 @@ private struct SharedKeyEditorSheet: View {
             limitRPM = true
             rpmText = String(rpm)
         }
+        if let limit = existing.maxInputTokens {
+            limitInputContext = true
+            maxInputTokensText = String(limit)
+        }
         if let accounts = existing.allowedAccounts {
             accountScope = .specific
             selectedAccounts = Set(accounts)
@@ -608,6 +638,16 @@ private struct SharedKeyEditorSheet: View {
             rpm = min(parsed, SharedAPIKeys.maxRequestsPerMinute)
         }
 
+        var maxInputTokens: Int? = nil
+        if limitInputContext {
+            guard let parsed = Int(maxInputTokensText.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  parsed > 0, parsed <= InputContextEstimator.maxInputTokens else {
+                validationError = "请输入 1–\(InputContextEstimator.maxInputTokens) 之间的输入上下文上限。"
+                return
+            }
+            maxInputTokens = parsed
+        }
+
         let allowedAccounts: [UUID]? = accountScope == .specific ? Array(selectedAccounts) : nil
         let allowedTiers: [AccountTier]? = accountScope == .tiers ? Array(selectedTiers) : nil
         let allowedModels: [String]? = restrictModels ? Array(selectedModels) : nil
@@ -621,6 +661,7 @@ private struct SharedKeyEditorSheet: View {
                 copy.maxRequests = maxRequests
                 copy.expiresAt = finalExpiry
                 copy.requestsPerMinute = rpm
+                copy.maxInputTokens = maxInputTokens
                 copy.allowedAccounts = allowedAccounts
                 copy.allowedTiers = allowedTiers
                 copy.allowedModels = allowedModels
@@ -637,6 +678,7 @@ private struct SharedKeyEditorSheet: View {
                     maxRequests: maxRequests,
                     expiresAt: finalExpiry,
                     requestsPerMinute: rpm,
+                    maxInputTokens: maxInputTokens,
                     allowedModels: allowedModels,
                     allowedAccounts: allowedAccounts,
                     allowedTiers: allowedTiers,

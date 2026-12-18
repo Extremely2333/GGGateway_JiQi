@@ -876,6 +876,21 @@ final class LocalHTTPServer: ObservableObject {
             await rejectInvocation(req, connection: connection, kind: .openAI, status: 403, message: msg, received: received, model: spec.displayModel, delivery: delivery, sharedKey: sharedKey)
             return
         }
+        let geminiBody: JSONValue
+        do {
+            geminiBody = try APIConverters.openAIToGeminiRequest(body, spec: spec)
+        } catch {
+            await rejectInvocation(req, connection: connection, kind: .openAI, status: 400, message: error.localizedDescription, received: received, model: spec.displayModel, delivery: delivery, sharedKey: sharedKey)
+            return
+        }
+        if let sharedKey, let limit = sharedKey.maxInputTokens {
+            let estimated = InputContextEstimator.estimateGemini(geminiBody)
+            if estimated > limit {
+                let msg = InputContextEstimator.rejectionMessage(estimated: estimated, limit: limit)
+                await rejectInvocation(req, connection: connection, kind: .openAI, status: 400, message: msg, received: received, model: spec.displayModel, delivery: delivery, code: "context_length_exceeded", sharedKey: sharedKey)
+                return
+            }
+        }
         var reservation: SharedKeyReservation?
         if let sharedKey {
             do {
@@ -946,7 +961,6 @@ final class LocalHTTPServer: ObservableObject {
 
         var sseHeadersSent = false
         do {
-            let geminiBody = try APIConverters.openAIToGeminiRequest(body, spec: spec)
             try ClientDisconnectWatch.current?.arm(cancelling: connection)
             defer { ClientDisconnectWatch.current?.disarm() }
             try Task.checkCancellation()
@@ -1168,6 +1182,21 @@ final class LocalHTTPServer: ObservableObject {
             await rejectInvocation(req, connection: connection, kind: .gemini, status: 403, message: msg, received: received, model: spec.displayModel, delivery: delivery, sharedKey: sharedKey)
             return
         }
+        let geminiBody: JSONValue
+        do {
+            geminiBody = try APIConverters.prepareNativeGeminiRequest(body, spec: spec)
+        } catch {
+            await rejectInvocation(req, connection: connection, kind: .gemini, status: 400, message: error.localizedDescription, received: received, model: spec.displayModel, delivery: delivery, sharedKey: sharedKey)
+            return
+        }
+        if let sharedKey, let limit = sharedKey.maxInputTokens {
+            let estimated = InputContextEstimator.estimateGemini(geminiBody)
+            if estimated > limit {
+                let msg = InputContextEstimator.rejectionMessage(estimated: estimated, limit: limit)
+                await rejectInvocation(req, connection: connection, kind: .gemini, status: 400, message: msg, received: received, model: spec.displayModel, delivery: delivery, code: "context_length_exceeded", sharedKey: sharedKey)
+                return
+            }
+        }
         var reservation: SharedKeyReservation?
         if let sharedKey {
             do {
@@ -1238,7 +1267,6 @@ final class LocalHTTPServer: ObservableObject {
         var streamHeadersSent = false
         var beganJSONArray = false
         do {
-            let geminiBody = try APIConverters.prepareNativeGeminiRequest(body, spec: spec)
             try ClientDisconnectWatch.current?.arm(cancelling: connection)
             defer { ClientDisconnectWatch.current?.disarm() }
             try Task.checkCancellation()

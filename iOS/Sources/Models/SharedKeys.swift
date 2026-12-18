@@ -30,6 +30,8 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
     var expiresAt: Date? = nil
     /// `nil` means unlimited.
     var requestsPerMinute: Int? = nil
+    /// Estimated input context token limit; `nil` means unlimited.
+    var maxInputTokens: Int? = nil
     /// `nil` permits every model, an empty array permits none.
     var allowedModels: [String]? = nil
     /// `nil` permits every account, an empty array permits none.
@@ -43,7 +45,7 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, label, code, enabled, maxRequests, usedRequests, expiresAt, requestsPerMinute
-        case allowedModels, allowedAccounts, allowedTiers, createdAt, lastUsedAt, saveCaptures
+        case allowedModels, allowedAccounts, allowedTiers, createdAt, lastUsedAt, saveCaptures, maxInputTokens
     }
 
     init(
@@ -55,6 +57,7 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
         usedRequests: Int64 = 0,
         expiresAt: Date? = nil,
         requestsPerMinute: Int? = nil,
+        maxInputTokens: Int? = nil,
         allowedModels: [String]? = nil,
         allowedAccounts: [UUID]? = nil,
         allowedTiers: [AccountTier]? = nil,
@@ -70,6 +73,7 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
         self.usedRequests = usedRequests
         self.expiresAt = expiresAt
         self.requestsPerMinute = requestsPerMinute
+        self.maxInputTokens = maxInputTokens
         self.allowedModels = allowedModels
         self.allowedAccounts = allowedAccounts
         self.allowedTiers = allowedTiers
@@ -88,6 +92,7 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
         usedRequests = try c.decodeIfPresent(Int64.self, forKey: .usedRequests) ?? 0
         expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
         requestsPerMinute = try c.decodeIfPresent(Int.self, forKey: .requestsPerMinute)
+        maxInputTokens = try c.decodeIfPresent(Int.self, forKey: .maxInputTokens)
         allowedModels = try c.decodeIfPresent([String].self, forKey: .allowedModels)
         allowedAccounts = try c.decodeIfPresent([UUID].self, forKey: .allowedAccounts)
         allowedTiers = try c.decodeIfPresent([AccountTier].self, forKey: .allowedTiers)
@@ -138,6 +143,9 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
         copy.usedRequests = max(0, usedRequests)
         copy.requestsPerMinute = requestsPerMinute.flatMap {
             $0 > 0 ? min($0, SharedAPIKeys.maxRequestsPerMinute) : nil
+        }
+        copy.maxInputTokens = maxInputTokens.flatMap {
+            $0 > 0 ? min($0, InputContextEstimator.maxInputTokens) : nil
         }
         if let models = allowedModels {
             let cleaned = Array(Set(
