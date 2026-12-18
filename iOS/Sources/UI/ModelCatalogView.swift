@@ -218,8 +218,8 @@ struct ModelCatalogView: View {
                         if hasAlias {
                             GatewayTag(title: "自定义", color: AppTheme.accent)
                         }
-                        if let tier = entry.requiredTier {
-                            GatewayTag(title: "需 \(tier.displayName)", color: AppTheme.tierColor(for: tier))
+                        if let tier = entry.requiredTier, let label = entry.requiredTierLabel {
+                            GatewayTag(title: label, color: AppTheme.tierColor(for: tier))
                         }
                     }
                     Text(displayedID)
@@ -315,8 +315,8 @@ private struct ModelCatalogDetail: View {
                     .font(.title3.bold())
                     .foregroundStyle(AppTheme.textPrimary)
                 Spacer(minLength: 4)
-                if let tier = entry.requiredTier {
-                    GatewayTag(title: "需 \(tier.displayName)", color: AppTheme.tierColor(for: tier))
+                if let tier = entry.requiredTier, let label = entry.requiredTierLabel {
+                    GatewayTag(title: label, color: AppTheme.tierColor(for: tier))
                 }
             }
             copyRow(publicID, description: currentAlias == nil ? "模型 ID" : "当前自定义名称")

@@ -47,6 +47,28 @@ final class SharedKeysTests: XCTestCase {
 
         XCTAssertTrue(key.allowsAccount(acc1))
         XCTAssertFalse(key.allowsAccount(acc2))
+
+        // 试用订阅按额度桶匹配：Pro 分 Key 允许 ProTrial，Ultra 分 Key 不允许 ProTrial，Free 分 Key 不允许 ProTrial。
+        var trialPro = AccountProfile(id: UUID(), label: "ProTrial号")
+        trialPro.session.accountTier = .proTrial
+        var trialUltra = AccountProfile(id: UUID(), label: "UltraTrial号")
+        trialUltra.session.accountTier = .ultraTrial
+        let proKey = SharedAPIKey(code: SharedAPIKeys.generateCode(), allowedTiers: [.pro]).normalized()
+        XCTAssertTrue(proKey.allowsAccount(trialPro))
+        XCTAssertTrue(proKey.allowsAccount(trialUltra))
+        let ultraKey = SharedAPIKey(code: SharedAPIKeys.generateCode(), allowedTiers: [.ultra]).normalized()
+        XCTAssertFalse(ultraKey.allowsAccount(trialPro))
+        XCTAssertTrue(ultraKey.allowsAccount(trialUltra))
+        let freeKey = SharedAPIKey(code: SharedAPIKeys.generateCode(), allowedTiers: [.free]).normalized()
+        XCTAssertFalse(freeKey.allowsAccount(trialPro))
+        XCTAssertFalse(freeKey.allowsAccount(trialUltra))
+        var unknownAcc = AccountProfile(id: UUID(), label: "未知")
+        unknownAcc.session.accountTier = .unknown
+        XCTAssertFalse(proKey.allowsAccount(unknownAcc))
+        let normalizedTiers = SharedAPIKey(
+            code: SharedAPIKeys.generateCode(), allowedTiers: [.ultraTrial, .proTrial, .pro, .free]
+        ).normalized().allowedTiers ?? []
+        XCTAssertEqual(normalizedTiers, [.free, .proTrial, .pro, .ultraTrial])
     }
 
     func testReservationAndSettlementOnlyCountsSuccessfulRequests() throws {

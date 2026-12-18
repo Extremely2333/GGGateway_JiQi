@@ -117,8 +117,15 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
         if let allowedAccounts, !allowedAccounts.contains(account.id) {
             return false
         }
-        if let allowedTiers, !allowedTiers.contains(account.session.accountTier) {
-            return false
+        if let allowedTiers {
+            let tier = account.session.accountTier
+            guard tier != .unknown else { return false }
+            // 试用订阅与正式订阅共享额度桶：勾选 Pro 时 ProTrial 账号同样可用，Ultra 同理。
+            let bucket = tier.quotaTier
+            let matched = allowedTiers.contains { allowed in
+                allowed == tier || (allowed != .unknown && allowed.quotaTier == bucket)
+            }
+            if !matched { return false }
         }
         return true
     }
@@ -143,7 +150,7 @@ struct SharedAPIKey: Identifiable, Codable, Equatable, Sendable {
             copy.allowedAccounts = accounts.filter { seen.insert($0).inserted }.sorted { $0.uuidString < $1.uuidString }
         }
         if let tiers = allowedTiers {
-            let order: [AccountTier] = [.free, .pro, .ultra]
+            let order: [AccountTier] = [.free, .proTrial, .pro, .ultraTrial, .ultra]
             let valid = Set(tiers.filter { $0 != .unknown })
             copy.allowedTiers = order.filter { valid.contains($0) }
         }

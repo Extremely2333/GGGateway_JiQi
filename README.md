@@ -5,7 +5,7 @@
 > 在 [GGGateway](https://github.com/GoldenglowMeow/GGGateway) 的基础上，经原作者授权修改。
 > 保留原版的全部网关能力，重点新增 **分享 Key（分 Key）**、**模型名称自定义**、**自定义主题** 与 **响应补发**。
 
-`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.7`　`GNU AGPL-3.0`
+`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.8`　`GNU AGPL-3.0`
 
 ---
 
@@ -13,7 +13,7 @@
 
 GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转换为标准的 **OpenAI / Gemini** 接口，可本机、局域网或通过 Cloudflare Tunnel 公网调用。
 
-本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.7 / iOS v0.1.1**。
+本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.8 / iOS v0.1.2**（iOS 功能已对齐原版 v0.2.3）。
 - **iPhone**：原生底部标签栏（`TabView`）紧凑布局。
 - **iPad**：自适应侧边栏分栏导航（`NavigationSplitView`）、概览与模型目录双列卡片网格、支持分屏（Split View / Slide Over）与全方向旋转。
 
@@ -87,8 +87,17 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 ### 7. 其他调整
 
 - 应用显示名改为 **GGGateway_JiQi**。
-- 当前发布包使用包名 `com.gggateway.app.dev`，可与原版 `com.gggateway.app` 同时安装、数据隔离。
+- 当前发布包使用包名 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 同时安装、数据隔离。
 - 界面和关于页保留原项目与改版项目信息，便于追溯来源。
+
+### 8. iOS v0.1.2 更新（对齐原版 iOS v0.2.3）
+
+- **试用等级识别**：新增 `ProTrial` / `UltraTrial` 等级，解析 BenefitTier 返回的付费标志；响应头 `x-aistudio-g1-tier` 只会把等级提升到对应额度桶，不会把试用等级覆盖成正式等级。
+- **付费专属模型限制**：解析 ListModels 的付费标记；`gemini-4-neon`、`gemini-4-carbon` 仅正式付费 Pro / Ultra 账号可用，试用账号调用返回 403「此模型需要付费 Pro/Ultra 账号（试用订阅不可用）。」；`gemini-3.1-pro-preview` 允许 ProTrial / UltraTrial；模型目录标签区分「需 Pro」与「需付费 Pro」。
+- **额度统计**：ProTrial 计入 Pro 额度桶，UltraTrial 计入 Ultra 额度桶，自定义配额与导入导出沿用桶规则。
+- **分享 Key 等级权限**：按额度桶匹配试用账号（勾选 Pro 时 ProTrial 账号同样可用，勾选 Ultra 时 UltraTrial 账号同样可用）。
+- **Cookie 会话保护**：同一 Cookie 键优先保留可用且更晚过期的记录；响应 `Set-Cookie` 中失效的 SAPISID 不会抹掉现有登录态，同时仍会应用同批次其他轮换 Cookie；仅接受 Google 域 Cookie；WebKit Cookie 同步快照缺少 SAPISID 时拒绝覆盖。
+- **调度与目录**：修复混合模型目录下试用账号的可用性判断（按账号各自的目录策略过滤），模型目录按账号策略聚合 `requiresPaidPlan` / `minimumTier`。
 
 ---
 
@@ -131,7 +140,7 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 - 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
   - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
   - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`）。
-- 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建测试并发布未签名 IPA。
+- 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致）。
 
 ---
 
