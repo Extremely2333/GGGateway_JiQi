@@ -146,7 +146,10 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 
 - 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
   - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
-  - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`）。
+  - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`，可直接覆盖安装）。
+  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.0.exe`（安装版）或 `GGGateway_JiQi.0.1.0.exe`（便携版），支持 Windows 10/11。
+  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.0-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建。
+  - **源码包**：各平台发布附件中包含对应源码压缩包（Android：`GGGateway-JiQi-Android-v*-source.zip`，桌面：`GGGateway-JiQi-Desktop-v*-source.zip`，iOS：仓库 `main` 分支 / 标签）。
 - 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致）。
 
 ---
