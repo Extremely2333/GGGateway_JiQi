@@ -131,6 +131,17 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 - **修复正式 Pro 账号调用付费模型时上游返回 403「The caller does not have permission」**：首次遇到该错误时自动重新检测账号等级，并改用「去掉 tier 头 + 强制默认 AI Studio 站点 API Key」的请求头重试一次；仍失败则只对该账号的该模型冷却 30 分钟、刷新该账号模型目录并自动换号；全部失败时返回明确的 403 说明（提示在账号页「检测等级」或确认 AI Studio 网页可用）。
 - **版本**：桌面版 `0.1.1` → `0.1.2`。
 
+### 14. 桌面版 v0.1.4 更新（Windows / Linux）
+
+针对用户反馈的「仍有 403」「频繁要重新登录」「隧道很慢甚至连不上」三个问题：
+
+- **修复间歇性上游 403 `The caller does not have permission`（v0.1.3 引入的回归）**：现象是同一账号、同一模型，签名成功（22ms / 8ms）但一个请求 403、相隔 70 秒的另一个请求 200。根因是 v0.1.3 新增的「签名窗口分区 Cookie 回写」使用了**整份替换**：签名窗口里只有被写进去的 Google 域 Cookie，是真实会话的**子集**，从不包含上游域（`alkalimakersuite-pa.clients6.google.com`）的 Cookie；回写时只校验「有没有 SAPISID」就整体覆盖，上游域 Cookie 被抹掉，导致请求头的 `Cookie` 与签发 WAA proof 时的会话不一致。现在改为按 `name + domain + path` **合并**，只刷新轮换后的值、**永不删除**仍然有效的 Cookie，并保留「合并后若丢失 SAPISID 则拒绝写入」的保护。
+- **修复频繁要求重新登录**：与上面同一个根因——整份替换会丢掉 Google 轮换出来的 `__Secure-1PSIDTS` / `__Secure-3PSIDTS`，会话随之失效。改为合并后轮换值会被正确写回账号。
+- **修复 Cloudflare 隧道很慢甚至连不上**：cloudflared 默认使用 **QUIC（UDP）**，在不少网络环境下 UDP 被严重限速甚至阻断，表现为连接缓慢或始终注册不上边缘连接。现在默认强制 `--protocol http2`（TCP），并在「设置 → 隧道传输协议」提供 `HTTP/2（推荐）/ QUIC / 自动` 三档，修改后隧道自动重启生效。
+- **版本**：桌面版 `0.1.3` → `0.1.4`。
+
+---
+
 ### 13. 桌面版 v0.1.3 更新（Windows / Linux）
 
 针对「所有请求都返回 403 `The caller does not have permission`」的根因修复（对照 iOS / Android 的 `WAAShellBridge` 与仓库 `shared/scripts/playground-hook.js`）：
@@ -186,8 +197,8 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 - 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
   - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
   - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`，可直接覆盖安装）。
-  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.3.exe`（安装版）或 `GGGateway_JiQi.0.1.3.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
-  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.3-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
+  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.4.exe`（安装版）或 `GGGateway_JiQi.0.1.4.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
+  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.4-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
   - **源码包**：各平台发布附件中包含对应源码压缩包（Android：`GGGateway-JiQi-Android-v*-source.zip`，桌面：`GGGateway-JiQi-Desktop-v*-source.zip`，iOS：仓库 `main` 分支 / 标签）。
 - 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致，当前为 `ios-v0.1.3`）。
 
