@@ -124,6 +124,13 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 - **修复 WAA 桥接初始化 TypeError 导致 502**：WAA 空壳页改为在 `https://aistudio.google.com` 源上直接返回内置最小 HTML（对齐 iOS / Android 的 `WAAShellBridge`），不再加载 Google 真实 bscframe 页面；初始化脚本补充 `Object.hasOwn` 兼容补丁；签名失败日志附带 JS 错误信息与堆栈。
 - **版本**：桌面版 `0.1.0` → `0.1.1`，之后桌面端与 Android / iOS 一样按版本号迭代发布。
 
+### 12. 桌面版 v0.1.2 更新（Windows / Linux）
+
+- **新增「选择登录浏览器」**：Google 会拒绝在应用内嵌浏览器里登录（提示「此浏览器或应用可能不安全」）。现在点击「网页登录添加」/「重新登录」会弹出登录方式窗口，自动检测本机已安装的浏览器（Chrome / Edge / Brave / Vivaldi / Opera / Chromium / Firefox / Safari，并标注系统默认浏览器），由用户自行选择用哪个浏览器登录，也可手动指定浏览器可执行文件。选中的浏览器使用独立的临时配置目录启动（不影响平时使用的浏览器数据），登录完成并跳回 AI Studio 后，应用通过 DevTools 协议自动读取 Google Cookie、保存账号，然后关闭浏览器并清理临时目录。Firefox / Safari 没有可用的调试协议，列表中标注为不支持并引导使用 Chrome / Edge 或「粘贴 Cookie 添加」；原来的「应用内窗口登录」仍保留为备选。
+- **修复账号卡片左侧胶囊开关点击无反应**：开关输入框此前不可点击（`pointer-events: none` 且外层不是 `<label>`），现在覆盖整个开关区域、可点击、键盘可聚焦；账号启用/停用与分享 Key 启用/停用一并修复。
+- **修复正式 Pro 账号调用付费模型时上游返回 403「The caller does not have permission」**：首次遇到该错误时自动重新检测账号等级，并改用「去掉 tier 头 + 强制默认 AI Studio 站点 API Key」的请求头重试一次；仍失败则只对该账号的该模型冷却 30 分钟、刷新该账号模型目录并自动换号；全部失败时返回明确的 403 说明（提示在账号页「检测等级」或确认 AI Studio 网页可用）。
+- **版本**：桌面版 `0.1.1` → `0.1.2`。
+
 ---
 
 ## 继承自原版的核心能力
@@ -165,8 +172,8 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 - 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
   - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
   - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`，可直接覆盖安装）。
-  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.1.exe`（安装版）或 `GGGateway_JiQi.0.1.1.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
-  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.1-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
+  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.2.exe`（安装版）或 `GGGateway_JiQi.0.1.2.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
+  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.2-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
   - **源码包**：各平台发布附件中包含对应源码压缩包（Android：`GGGateway-JiQi-Android-v*-source.zip`，桌面：`GGGateway-JiQi-Desktop-v*-source.zip`，iOS：仓库 `main` 分支 / 标签）。
 - 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致，当前为 `ios-v0.1.3`）。
 
