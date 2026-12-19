@@ -5,7 +5,7 @@
 > 在 [GGGateway](https://github.com/GoldenglowMeow/GGGateway) 的基础上，经原作者授权修改。
 > 保留原版的全部网关能力，重点新增 **分享 Key（分 Key）**、**模型名称自定义**、**自定义主题** 与 **响应补发**。
 
-`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.8`　`GNU AGPL-3.0`
+`iOS / iPadOS 17+`　`Android 10+`　`OpenAI / Gemini 双协议`　`改版 v0.1.9`　`GNU AGPL-3.0`
 
 ---
 
@@ -13,7 +13,7 @@
 
 GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转换为标准的 **OpenAI / Gemini** 接口，可本机、局域网或通过 Cloudflare Tunnel 公网调用。
 
-本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.8 / iOS v0.1.2**（iOS 功能已对齐原版 v0.2.3）。
+本改版同时支持 **iOS / iPadOS（iPhone & iPad 全适配）** 与 **Android**，当前版本为 **Android v0.1.9 / iOS v0.1.3**（Android / iOS 功能均已对齐原版 v0.2.4）。
 - **iPhone**：原生底部标签栏（`TabView`）紧凑布局。
 - **iPad**：自适应侧边栏分栏导航（`NavigationSplitView`）、概览与模型目录双列卡片网格、支持分屏（Split View / Slide Over）与全方向旋转。
 
@@ -106,6 +106,15 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 - **输入上下文上限**：在分享 Key 编辑页设置；后端在鉴权/模型检查后、预留次数与请求上游前，基于转换后的 Gemini 输入估算 tokens（系统提示词、历史消息、当前内容、工具定义/返回、图片与文件），超限立即返回 `400`（OpenAI 错误码 `context_length_exceeded`），不向上游发请求。
 - **内置教程**：概览页新增「教程」分区，点击打开大尺寸教程弹窗；目录默认折叠、点击展开；涵盖额度消耗与不耗额度的报错、子 Key 分发、输入上下文上限说明、Cloudflare Tunnel 教程（含可点击外链）、客户端接入、常见报错速查、各端安装包位置、隐私备份与进阶使用。
 
+### 10. Android v0.1.9 / iOS v0.1.3 更新（对齐原版 v0.2.4）
+
+- **自动确认 AI Studio 使用条款修复**：新账号或条款更新后，改为先由 WAA VM 对 `accept_terms <主版本> <次版本> 0 <surface>` 计算签名，再携带签名证明（槽位 11）与日志扩展头提交 AcceptTerms，解决此前直接确认返回 403 失败的问题。
+- **Gemini Helium 与后续新模型工具签名**：新增 `gemini-helium` 内置模型支持（思考等级 `MINIMAL`–`XHIGH`，续写上限 65,536 / 1,048,576）及与 `gemini-4-hydrogen` 一致的内置配额；工具调用是否要求思维签名改为按模型名与支持的思考等级判断（`gemini-3` / `gemini-4` / `gemini-helium` 必须签名，`gemini-1/2`、`gemini-omni` 及非 Gemini 模型不强制）。
+- **OpenAI 兼容接口思维签名双向透传**：请求侧优先使用客户端传入的 `extra_content.google.thought_signature`（兼容 `extraContent` / `thought_signature` / `thoughtSignature`），其次按工具调用 ID 读取缓存，最后才回退占位签名；响应与流式分片写回 `extra_content.google.thought_signature` 并写入缓存，重启应用或跨设备续接对话时可保留真实签名。
+- **并行工具调用签名修复（iOS）**：缺少编号的工具调用不再误用前一条缓存的签名。
+- **调用记录时间线优化**：已停用账号与从未登录的账号不再产生「跳过账号」事件；需重新登录、冷却中、等级不足等仍有意义的跳过记录继续保留。
+- **版本**：Android `0.1.9`（versionCode 24，签名与旧版一致可直接覆盖安装）、iOS `0.1.3`（build 4）；桌面版保持 `0.1.0` 并同步上述能力。
+
 ---
 
 ## 继承自原版的核心能力
@@ -150,7 +159,7 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
   - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.0.exe`（安装版）或 `GGGateway_JiQi.0.1.0.exe`（便携版），支持 Windows 10/11。
   - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.0-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建。
   - **源码包**：各平台发布附件中包含对应源码压缩包（Android：`GGGateway-JiQi-Android-v*-source.zip`，桌面：`GGGateway-JiQi-Desktop-v*-source.zip`，iOS：仓库 `main` 分支 / 标签）。
-- 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致）。
+- 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致，当前为 `ios-v0.1.3`）。
 
 ---
 
