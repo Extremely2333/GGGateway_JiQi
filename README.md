@@ -113,7 +113,16 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 - **OpenAI 兼容接口思维签名双向透传**：请求侧优先使用客户端传入的 `extra_content.google.thought_signature`（兼容 `extraContent` / `thought_signature` / `thoughtSignature`），其次按工具调用 ID 读取缓存，最后才回退占位签名；响应与流式分片写回 `extra_content.google.thought_signature` 并写入缓存，重启应用或跨设备续接对话时可保留真实签名。
 - **并行工具调用签名修复（iOS）**：缺少编号的工具调用不再误用前一条缓存的签名。
 - **调用记录时间线优化**：已停用账号与从未登录的账号不再产生「跳过账号」事件；需重新登录、冷却中、等级不足等仍有意义的跳过记录继续保留。
-- **版本**：Android `0.1.9`（versionCode 24，签名与旧版一致可直接覆盖安装）、iOS `0.1.3`（build 4）；桌面版保持 `0.1.0` 并同步上述能力。
+- **版本**：Android `0.1.9`（versionCode 24，签名与旧版一致可直接覆盖安装）、iOS `0.1.3`（build 4）；桌面版当时保持 `0.1.0` 并同步上述能力。
+
+### 11. 桌面版 v0.1.1 更新（Windows / Linux）
+
+- **Cloudflare 隧道修复**：Windows 安装版 / 便携版内置官方 `cloudflared.exe`；自动查找 PATH、数据目录 `bin/`、常见安装位置（含 `Program Files (x86)\cloudflared`、winget / scoop / chocolatey 与 Linux `/usr/local/bin`、`/usr/bin`、`/snap/bin` 等），找不到时自动下载到数据目录 `bin/`，修复「未找到 cloudflared」导致无法连接隧道的问题。
+- **修复隧道请求 403**：官方 `cloudflared` 转发时 Host 为公网域名（移动端内置客户端会改写为 `127.0.0.1:端口`），本地服务在隧道开启时允许回环来源的公网 Host，并校验已学到的隧道域名；公网请求仍需 API Key / 分享 Key。
+- **修复公网地址一直显示「等待分配」**：兼容 cloudflared 日志中带转义引号的 `\"ingress\"` 配置 JSON，正确解析 `hostname`。
+- **修复 Windows 网页登录 Google 报 400**：登录窗口直接打开 AI Studio 由 Google 跳转到正确登录端点（与移动端一致），并使用去掉 Electron 标识的 Chrome User-Agent。
+- **修复 WAA 桥接初始化 TypeError 导致 502**：WAA 空壳页改为在 `https://aistudio.google.com` 源上直接返回内置最小 HTML（对齐 iOS / Android 的 `WAAShellBridge`），不再加载 Google 真实 bscframe 页面；初始化脚本补充 `Object.hasOwn` 兼容补丁；签名失败日志附带 JS 错误信息与堆栈。
+- **版本**：桌面版 `0.1.0` → `0.1.1`，之后桌面端与 Android / iOS 一样按版本号迭代发布。
 
 ---
 
@@ -156,8 +165,8 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 - 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
   - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
   - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`，可直接覆盖安装）。
-  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.0.exe`（安装版）或 `GGGateway_JiQi.0.1.0.exe`（便携版），支持 Windows 10/11。
-  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.0-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建。
+  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.1.exe`（安装版）或 `GGGateway_JiQi.0.1.1.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
+  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.1-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
   - **源码包**：各平台发布附件中包含对应源码压缩包（Android：`GGGateway-JiQi-Android-v*-source.zip`，桌面：`GGGateway-JiQi-Desktop-v*-source.zip`，iOS：仓库 `main` 分支 / 标签）。
 - 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致，当前为 `ios-v0.1.3`）。
 
