@@ -131,6 +131,20 @@ GGGateway_JiQi 把手机或平板本机的 Google AI Studio 网页登录态转�
 - **修复正式 Pro 账号调用付费模型时上游返回 403「The caller does not have permission」**：首次遇到该错误时自动重新检测账号等级，并改用「去掉 tier 头 + 强制默认 AI Studio 站点 API Key」的请求头重试一次；仍失败则只对该账号的该模型冷却 30 分钟、刷新该账号模型目录并自动换号；全部失败时返回明确的 403 说明（提示在账号页「检测等级」或确认 AI Studio 网页可用）。
 - **版本**：桌面版 `0.1.1` → `0.1.2`。
 
+### 13. 桌面版 v0.1.3 更新（Windows / Linux）
+
+针对「所有请求都返回 403 `The caller does not have permission`」的根因修复（对照 iOS / Android 的 `WAAShellBridge` 与仓库 `shared/scripts/playground-hook.js`）：
+
+- **签名窗口从未写入账号 Cookie（403 根因）**：`waa-bridge` 模式此前只创建了带 `persist:gg-acct-*` 分区的隐藏窗口，却从未调用 `applyCookiesToPartition`，窗口内 `document.cookie` 为空、WAA VM 的子请求全部匿名，签出的 `proof` 无法与外层 `SAPISIDHASH` / `Cookie` 绑定。现在每次准备签名与加载空壳页前都会把账号 Cookie 写入该分区。
+- **签名窗口内的兜底请求不再脱离账号分区**：拦截 `https` 后回退使用的 `electron.net.fetch` 之前没有传 `session`（走默认会话、无 Cookie），现在固定使用账号分区的 session。
+- **空壳页顶层地址改为正常的临时会话地址**：此前把顶层窗口加载在 `https://aistudio.google.com/app/_/bscframe`，WAA VM 读到的 `window.location.href` 是子沙箱路径。现在与移动端一致（`loadHTMLString(_:baseURL:)` / `loadDataWithBaseURL`），空壳 HTML 承载在 `/prompts/new_chat?temporary=true&model=...`（或 `/u/N/prompts/new_chat`）；解释器的辅助 iframe 仍加载 Google 真实的 `/app/_/bscframe`，仅当 VM 初始化失败时自动回退到内置空壳 iframe 并重试一次。
+- **User-Agent 与 Chromium 指纹自洽**：此前硬编码 `Chrome/131.0.0.0`，与 Electron 45 实际内核不符，且 `navigator.userAgentData` 未同步。现在 UA 由 `process.versions.chrome` 按平台生成，并通过 `session.setUserAgent(ua, userAgentMetadata)` 同步品牌与完整版本。
+- **补齐 `full-page` 模式缺失的注入脚本**：桌面端此前从未打包 `src/main/gateway/playground-hook.js`（读取失败还被静默吞掉），切到 `full-page` 必定报「页面尚未准备完成」。现已随源码打包，并在脚本缺失 / 注入失败时给出明确错误。
+- **DOM 交互加固**：快照脚本改用原生 `value` setter、`focus()` 与 `keydown` / `keyup` 事件。
+- **登录态保活（缓解 401）**：新增每 10 分钟一次的轻量保活（`GetAiStudioBenefitTier`），触发 Google 轮换 `__Secure-1PSIDTS` / `__Secure-3PSIDTS` 并合并 `Set-Cookie`，同时刷新账号等级；签名窗口分区内轮换出的 Cookie 也会同步回账号。
+- **上游代理**：设置中的 `upstreamProxyHint` 此前完全没有被使用，现在支持 `host:port` 或 `http://user:pass@host:port`，上游 RPC 与 WAA 控制请求通过 CONNECT 隧道走该代理（设置页新增「上游代理」输入框）。
+- **版本**：桌面版 `0.1.2` → `0.1.3`。
+
 ---
 
 ## 继承自原版的核心能力
@@ -172,8 +186,8 @@ Android WebView 能力差异沿用原版自动降级策略，详见原版 README
 - 前往 [Releases](https://github.com/Extremely2333/GGGateway_JiQi/releases) 下载对应平台安装包：
   - **iOS / iPadOS**：下载 `GGGateway-JiQi-iOS-v*.ipa`（需 **iOS / iPadOS 17.0 及以上**，通过 TrollStore、AltStore、SideStore 或自签工具安装；Bundle ID 为 `com.gggateway.jiqi`，可与原版 `com.gggateway.app` 并存）。
   - **Android**：下载 `GGGateway-JiQi-v*.apk`（需 **Android 10 / API 29 及以上**，包名 `com.gggateway.app.dev`，可直接覆盖安装）。
-  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.2.exe`（安装版）或 `GGGateway_JiQi.0.1.2.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
-  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.2-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
+  - **Windows 桌面版**：下载 `GGGateway_JiQi.Setup.0.1.3.exe`（安装版）或 `GGGateway_JiQi.0.1.3.exe`（便携版），支持 Windows 10/11；安装包已内置 `cloudflared.exe`。
+  - **Linux 桌面版**：下载 `GGGateway-JiQi-Desktop-v0.1.3-source.zip`（Windows / Linux 共用源码包），在 Linux 上执行 `npm install && npm run dist:linux` 构建（Linux 端会自动查找系统 cloudflared 或自动下载到数据目录 `bin/`）。
   - **源码包**：各平台发布附件中包含对应源码压缩包（Android：`GGGateway-JiQi-Android-v*-source.zip`，桌面：`GGGateway-JiQi-Desktop-v*-source.zip`，iOS：仓库 `main` 分支 / 标签）。
 - 如需自行构建 iOS 工程：在 macOS 安装 `xcodegen` 后进入 `iOS/` 目录执行 `xcodegen generate --spec project.yml`，或推送 `ios-v<版本号>` 标签由 GitHub Actions 自动构建并发布未签名 IPA（`ios-v0.1.2` 起构建会先校验版本与标签一致，当前为 `ios-v0.1.3`）。
 
