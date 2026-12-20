@@ -1,0 +1,1 @@
+- `scripts/test-content-digest.js`：不依赖 Electron，覆盖 `contentDigest(wire)` 的 WAA 摘要计算：纯文本、`functionCall`、`functionResponse`、工具调用多轮追问、并行工具调用、`thoughtSignature`、文本 + 工具调用同轮、`inlineData` / `fileData` 混合等（v0.1.5 新增，9 条断言）。

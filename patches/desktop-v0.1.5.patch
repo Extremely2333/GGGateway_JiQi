@@ -1,0 +1,123 @@
+diff --git a/src/main/gateway/wire.js b/src/main/gateway/wire.js
+--- a/src/main/gateway/wire.js
++++ b/src/main/gateway/wire.js
+@@ -384,7 +384,9 @@
+       if (Array.isArray(part[PartSlot.fileData])) {
+         const file = part[PartSlot.fileData];
+         fragments.push(typeof file[0] === 'string' ? file[0] : '');
++        continue;
+       }
++      fragments.push('');
+     }
+   }
+   return sha256Hex(fragments.join(' '));
+
+diff --git a/src/main/gateway/upstream.js b/src/main/gateway/upstream.js
+--- a/src/main/gateway/upstream.js
++++ b/src/main/gateway/upstream.js
+@@ -653,12 +653,19 @@
+           if (failure && failure.statusCode === 403 && failure.kind === 'authentication' && !hasYieldedAnyChunk) {
+             if (!permissionFallbackUsed) {
+               permissionFallbackUsed = true;
+-              headerOptions = { suppressTierHeader: true, forceDefaultAPIKey: true };
++              forceRebootstrap = true;
+               let detected = null;
+               try { detected = await this.fetchBenefitTier(account.id, { allowWhenStopped: true }); } catch { /* ignore */ }
++              const effectiveTier = (detected && detected !== 'unknown')
++                ? detected
++                : (account.session && account.session.accountTier ? account.session.accountTier : 'unknown');
++              headerOptions = {
++                suppressTierHeader: !tiers.tierHeaderValue(effectiveTier),
++                forceDefaultAPIKey: true,
++              };
+               const tierNote = detected ? `（重新检测等级：${tiers.tierLabel(detected)}）` : '';
+-              trace.retry(`${account.label} · 上游 403 无权限${tierNote}，改用默认请求头重试`);
+-              this.logger.warn('Upstream', `[${requestID}] 账号[${account.label}] 调用 ${spec.upstreamModel} 返回 403 无权限${tierNote}，改用默认请求头重试`);
++              trace.retry(`${account.label} · 上游 403 无权限${tierNote}，重建签名桥并重试`);
++              this.logger.warn('Upstream', `[${requestID}] 账号[${account.label}] 调用 ${spec.upstreamModel} 返回 403 无权限${tierNote}，重建签名桥并重试`);
+               continue;
+             }
+             authRefreshUsed = true; // no further session refresh on this account for this request
+
+diff --git a/src/main/gateway/signer.js b/src/main/gateway/signer.js
+--- a/src/main/gateway/signer.js
++++ b/src/main/gateway/signer.js
+@@ -206,13 +206,18 @@
+     const jobs = [];
+     for (const c of cookies || []) {
+       if (!c || !c.name || c.value === undefined) continue;
+-      const dom = String(c.domain || '.google.com').replace(/^\./, '');
+-      const scheme = c.isSecure === false ? 'http' : 'https';
+-      const url = `${scheme}://${dom}${c.path && c.path.startsWith('/') ? c.path : '/' + (c.path || '')}`;
++      const isHostPrefix = String(c.name).startsWith('__Host-');
++      const rawDom = String(c.domain || '.google.com').trim();
++      const strippedDom = rawDom.replace(/^\./, '') || 'google.com';
++      const dom = (isHostPrefix && strippedDom === 'google.com') ? 'accounts.google.com' : strippedDom;
++      const scheme = (isHostPrefix || c.isSecure !== false) ? 'https' : 'http';
++      const cookiePath = isHostPrefix ? '/' : (c.path && c.path.startsWith('/') ? c.path : '/' + (c.path || ''));
++      const url = `${scheme}://${dom}${cookiePath}`;
+       const details = {
+-        url, name: c.name, value: String(c.value), domain: c.domain || undefined,
+-        path: c.path || '/', secure: c.isSecure !== false, httpOnly: !!c.isHTTPOnly,
++        url, name: c.name, value: String(c.value),
++        path: cookiePath, secure: isHostPrefix ? true : c.isSecure !== false, httpOnly: !!c.isHTTPOnly,
+       };
++      if (!isHostPrefix && c.domain) details.domain = c.domain;
+       if (c.expiresAt != null && Number.isFinite(c.expiresAt)) details.expirationDate = c.expiresAt;
+       jobs.push(ses.cookies.set(details).catch(() => {}));
+     }
+@@ -605,7 +610,12 @@
+     if (revision && p.modelCatalogRevision !== revision) return;
+     let changed = false;
+     if (dict.apiKey && p.session.apiKey !== dict.apiKey) { p.session.apiKey = dict.apiKey; changed = true; }
+-    if (dict.authuser && p.session.authUserIndex !== String(dict.authuser)) { p.session.authUserIndex = String(dict.authuser); changed = true; }
++    const nextAuthUser = dict.authuser !== undefined ? dict.authuser : dict.authUserIndex;
++    if (nextAuthUser !== undefined && nextAuthUser !== null && String(nextAuthUser).trim() !== ''
++      && p.session.authUserIndex !== String(nextAuthUser)) {
++      p.session.authUserIndex = String(nextAuthUser);
++      changed = true;
++    }
+     if (dict.email) {
+       const trimmed = String(dict.email).trim();
+       if (trimmed && p.session.email !== trimmed) { p.session.email = trimmed; changed = true; }
+@@ -638,7 +648,11 @@
+ 
+   async _signWAABridge(st, digest, promptSample) {
+     const raw = await this.callPage(st, 'sign', waa.snapshotScript, { digest, promptSample }, 20000);
+-    if (typeof raw !== 'string' || !raw.startsWith('!')) throw signerError('bootstrapping', '页面签名失败：WAA 签名结果无效');
++    if (typeof raw !== 'string' || !raw.startsWith('!') || raw.length < 32
++      || raw.includes('FNL/SecurityError') || raw.includes('FNL/TypeError')
++      || raw.includes('FNL/ReferenceError') || raw.includes('FNL~')) {
++      throw signerError('bootstrapping', '页面签名失败：WAA 签名结果无效');
++    }
+     return raw;
+   }
+ 
+
+diff --git a/src/main/gateway/accounts.js b/src/main/gateway/accounts.js
+--- a/src/main/gateway/accounts.js
++++ b/src/main/gateway/accounts.js
+@@ -253,16 +253,18 @@
+   for (const item of rows || []) {
+     if (!isObj(item)) continue;
+     const name = String(item.name || '').trim();
+-    if (!name || typeof item.value !== 'string') continue;
++    const rawValue = typeof item.value === 'string' ? item.value : (typeof item.content === 'string' ? item.content : null);
++    if (!name || rawValue === null) continue;
+     const domain = String(item.domain || '').trim() || '.google.com';
+     const path = String(item.path || '').trim() || '/';
+-    const expiryRaw = item.expirationDate !== undefined ? item.expirationDate : item.expires;
++    const expiryRaw = item.expirationDate !== undefined ? item.expirationDate
++      : (item.expires !== undefined ? item.expires : item.expiresAt);
+     let expiresAt = typeof expiryRaw === 'number' && Number.isFinite(expiryRaw) ? expiryRaw : null;
+     if (expiresAt === -1) expiresAt = null;
+     out.push({
+-      name, value: item.value, domain, path, expiresAt,
+-      isSecure: typeof item.secure === 'boolean' ? item.secure : true,
+-      isHTTPOnly: typeof item.httpOnly === 'boolean' ? item.httpOnly : false,
++      name, value: rawValue, domain, path, expiresAt,
++      isSecure: typeof item.secure === 'boolean' ? item.secure : (typeof item.isSecure === 'boolean' ? item.isSecure : true),
++      isHTTPOnly: typeof item.httpOnly === 'boolean' ? item.httpOnly : (typeof item.isHTTPOnly === 'boolean' ? item.isHTTPOnly : false),
+     });
+   }
+   return out;

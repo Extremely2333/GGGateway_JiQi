@@ -1,0 +1,80 @@
+{
+  "name": "gggateway-jiqi-desktop",
+  "productName": "GGGateway_JiQi",
+  "version": "0.1.5",
+  "description": "GGGateway_JiQi 桌面版 — 把本机 Google AI Studio 登录态转换为 OpenAI / Gemini 本地 API 网关（Windows / Linux）",
+  "main": "src/main/main.js",
+  "author": "GGGateway_JiQi (desktop port)",
+  "license": "AGPL-3.0",
+  "scripts": {
+    "start": "electron .",
+    "start:inspect": "electron . --inspect=5858",
+    "test": "node scripts/test-content-digest.js && node scripts/test-local-server.js && node scripts/test-controller.js && node scripts/test-browser-login.js",
+    "smoke": "node scripts/run-smoke.js",
+    "pack": "electron-builder --dir",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:linux": "electron-builder --linux AppImage deb",
+    "dist": "electron-builder --win nsis portable --linux AppImage deb"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.gggateway.jiqi.desktop",
+    "productName": "GGGateway_JiQi",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "!assets/bin/**",
+      "package.json",
+      "LICENSE",
+      "README.md"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.png",
+      "extraResources": [
+        {
+          "from": "assets/bin",
+          "to": "bin",
+          "filter": [
+            "cloudflared.exe"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "GGGateway_JiQi",
+      "artifactName": "GGGateway_JiQi.Setup.${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Network",
+      "executableName": "gggateway-jiqi",
+      "artifactName": "GGGateway_JiQi-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "GGGateway_JiQi.${version}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "GGGateway_JiQi-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "gggateway-jiqi_${version}_${arch}.${ext}"
+    }
+  }
+}

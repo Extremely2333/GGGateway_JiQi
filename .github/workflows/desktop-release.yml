@@ -1,0 +1,216 @@
+name: Desktop Release (Windows / Linux)
+
+# 推送 main（改动 GGGateway-Desktop/ 或本工作流）或手动触发时自动：
+#   1. prepare：读取 GGGateway-Desktop/package.json 的版本号，得到标签 desktop-v<version>；若该 Release 已包含全部产物则跳过
+#   2. build：ubuntu-latest 构建 Linux AppImage + deb；windows-latest 构建 Windows 安装版（NSIS）+ 便携版（内置 cloudflared.exe）
+#   3. release：生成源码 zip / tar.gz，创建或更新 GitHub Release 并上传全部产物；首次运行时把桌面端源码提交回 main
+# 首次运行（仓库里还没有 GGGateway-Desktop/）会先执行 .github/desktop-bootstrap/bootstrap.sh：
+#   从 desktop-v0.1.4 源码包还原源码，应用 patches/desktop-v0.1.5.patch 并写入 v0.1.5 元数据。
+
+on:
+  push:
+    branches: [main]
+    tags: ['desktop-v*']
+    paths:
+      - 'GGGateway-Desktop/**'
+      - '.github/workflows/desktop-release.yml'
+      - '.github/desktop-bootstrap/**'
+      - 'patches/**'
+      - 'docs/releases/**'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEFAULT_DESKTOP_VERSION: '0.1.5'
+
+jobs:
+  prepare:
+    name: Prepare version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      skip: ${{ steps.meta.outputs.skip }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version / tag and decide whether to build
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -f GGGateway-Desktop/package.json ]; then
+            version=$(node -p "require('./GGGateway-Desktop/package.json').version")
+          else
+            version="${DEFAULT_DESKTOP_VERSION}"
+          fi
+          tag="desktop-v${version}"
+          skip="false"
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && gh release view "$tag" >/dev/null 2>&1; then
+            assets=$(gh release view "$tag" --json assets --jq '.assets[].name' | sort | tr '\n' ' ')
+            echo "Release $tag already exists with assets: $assets"
+            if echo "$assets" | grep -q "GGGateway_JiQi.Setup.${version}.exe" \
+              && echo "$assets" | grep -q "GGGateway_JiQi.${version}.exe" \
+              && echo "$assets" | grep -q "AppImage" \
+              && echo "$assets" | grep -q "source.zip"; then
+              skip="true"
+            fi
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
+          echo "Desktop version: ${version} (tag ${tag}), skip=${skip}"
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: win
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Bootstrap desktop source (first run only)
+        shell: bash
+        run: bash .github/desktop-bootstrap/bootstrap.sh
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: GGGateway-Desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: GGGateway-Desktop
+        run: npm ci
+
+      - name: Backend tests (digest / local server / controller)
+        working-directory: GGGateway-Desktop
+        shell: bash
+        run: |
+          node scripts/test-content-digest.js
+          node scripts/test-local-server.js
+          node scripts/test-controller.js
+
+      - name: Prepare cloudflared.exe (Windows)
+        if: matrix.platform == 'win'
+        working-directory: GGGateway-Desktop
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets/bin | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "assets/bin/cloudflared.exe"
+          (Get-Item assets/bin/cloudflared.exe).Length
+
+      - name: Build Windows (NSIS + portable)
+        if: matrix.platform == 'win'
+        working-directory: GGGateway-Desktop
+        run: npm run dist:win
+
+      - name: Build Linux (AppImage + deb)
+        if: matrix.platform == 'linux'
+        working-directory: GGGateway-Desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+          npm run dist:linux
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            GGGateway-Desktop/dist/*.exe
+            GGGateway-Desktop/dist/*.AppImage
+            GGGateway-Desktop/dist/*.deb
+
+  release:
+    name: Publish Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Bootstrap desktop source (first run only)
+        shell: bash
+        run: bash .github/desktop-bootstrap/bootstrap.sh
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Build source archives
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/srcpack && mkdir -p /tmp/srcpack
+          cp -r GGGateway-Desktop /tmp/srcpack/GGGateway-Desktop
+          rm -rf /tmp/srcpack/GGGateway-Desktop/node_modules /tmp/srcpack/GGGateway-Desktop/dist /tmp/srcpack/GGGateway-Desktop/out
+          (cd /tmp/srcpack && zip -qr "$GITHUB_WORKSPACE/GGGateway-JiQi-Desktop-v${VERSION}-source.zip" GGGateway-Desktop && tar czf "$GITHUB_WORKSPACE/GGGateway-Desktop-linux-src-v${VERSION}.tar.gz" GGGateway-Desktop)
+          ls -la artifacts *.zip *.tar.gz
+
+      - name: Create or update GitHub Release
+        run: |
+          set -euo pipefail
+          NOTES="docs/releases/${TAG}.md"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            if [ -f "$NOTES" ]; then
+              gh release create "$TAG" --target "$GITHUB_SHA" --title "桌面版 v${VERSION} (Windows / Linux)" --notes-file "$NOTES"
+            else
+              gh release create "$TAG" --target "$GITHUB_SHA" --title "桌面版 v${VERSION} (Windows / Linux)" --generate-notes
+            fi
+          fi
+          gh release upload "$TAG" artifacts/* "GGGateway-JiQi-Desktop-v${VERSION}-source.zip" "GGGateway-Desktop-linux-src-v${VERSION}.tar.gz" --clobber
+          gh release view "$TAG" --json name,url,assets --jq '{name, url, assets: [.assets[].name]}'
+
+      - name: Commit desktop source tree back to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A GGGateway-Desktop README.md
+          if git diff --cached --quiet; then
+            echo "Nothing to commit (source tree already in repository)."
+            exit 0
+          fi
+          git commit -m "chore(desktop): add v${VERSION} source tree (tool-call 403 fix)"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Pushed desktop source tree to main."
+              exit 0
+            fi
+            echo "push attempt ${attempt} failed, retrying after rebase..."
+            git pull --rebase origin main || true
+            sleep 3
+          done
+          echo "::error::Failed to push desktop source tree to main"
+          exit 1
