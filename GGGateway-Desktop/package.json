@@ -4,7 +4,10 @@
   "version": "0.1.5",
   "description": "GGGateway_JiQi 桌面版 — 把本机 Google AI Studio 登录态转换为 OpenAI / Gemini 本地 API 网关（Windows / Linux）",
   "main": "src/main/main.js",
-  "author": "GGGateway_JiQi (desktop port)",
+  "author": {
+    "name": "Extremely2333",
+    "email": "Extremely2333@users.noreply.github.com"
+  },
   "license": "AGPL-3.0",
   "scripts": {
     "start": "electron .",
@@ -65,7 +68,8 @@
       "icon": "assets/icon.png",
       "category": "Network",
       "executableName": "gggateway-jiqi",
-      "artifactName": "GGGateway_JiQi-${version}-${arch}.${ext}"
+      "artifactName": "GGGateway_JiQi-${version}-${arch}.${ext}",
+      "maintainer": "Extremely2333 <Extremely2333@users.noreply.github.com>"
     },
     "portable": {
       "artifactName": "GGGateway_JiQi.${version}.${ext}"
@@ -76,5 +80,6 @@
     "deb": {
       "artifactName": "gggateway-jiqi_${version}_${arch}.${ext}"
     }
-  }
+  },
+  "homepage": "https://github.com/Extremely2333/GGGateway_JiQi"
 }
