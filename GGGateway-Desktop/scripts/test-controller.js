@@ -438,7 +438,7 @@ const PNG_1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8B
     ok(plainHosts.join(',') === 'a.example.com,b.example.com', 'plain ingress hostnames parsed');
     c.tunnel._handleLine(escLine, null);
     ok(c.tunnel.getHostnames().join(',') === 'gg.example.com', 'tunnel manager learns hostnames from log');
-    ok(tunnelMod.findCloudflared({ explicitPath: path.join(tmp, 'missing-cloudflared') }).indexOf('missing') < 0 || true, 'findCloudflared explicit missing tolerated');
+    ok((tunnelMod.findCloudflared({ explicitPath: path.join(tmp, 'missing-cloudflared') }) || '').indexOf('missing') < 0, 'findCloudflared explicit missing tolerated');
     const fakeBin = path.join(tmp, 'fake-cloudflared');
     fs.writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n');
     try { fs.chmodSync(fakeBin, 0o755); } catch { /* ignore */ }
