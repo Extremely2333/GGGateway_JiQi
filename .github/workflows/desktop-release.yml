@@ -141,15 +141,42 @@ jobs:
       - name: Build Windows (NSIS + portable)
         if: matrix.platform == 'win'
         working-directory: GGGateway-Desktop
-        run: npm run dist:win
+        shell: bash
+        run: |
+          set +e
+          npm run dist:win 2>&1 | tee build-win.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            cp build-win.log ../ci-build-failure-win.log
+            cd ..
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B ci-debug-win
+            git add -f ci-build-failure-win.log
+            git commit -m "ci: windows build failure log" || true
+            git push -f origin "HEAD:refs/heads/ci-debug-win" || true
+            exit $rc
+          fi
 
       - name: Build Linux (AppImage + deb)
         if: matrix.platform == 'linux'
         working-directory: GGGateway-Desktop
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libarchive-tools
-          npm run dist:linux
+          set +e
+          ( sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools && npm run dist:linux ) 2>&1 | tee build-linux.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            cp build-linux.log ../ci-build-failure-linux.log
+            cd ..
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B ci-debug-linux
+            git add -f ci-build-failure-linux.log
+            git commit -m "ci: linux build failure log" || true
+            git push -f origin "HEAD:refs/heads/ci-debug-linux" || true
+            exit $rc
+          fi
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
