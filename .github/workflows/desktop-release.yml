@@ -105,9 +105,29 @@ jobs:
         working-directory: GGGateway-Desktop
         shell: bash
         run: |
-          node scripts/test-content-digest.js
-          node scripts/test-local-server.js
-          node scripts/test-controller.js
+          set +e
+          LOG="backend-tests.log"
+          : > "$LOG"
+          failed=0
+          for t in test-content-digest test-local-server test-controller; do
+            echo "===== node scripts/$t.js =====" >> "$LOG"
+            node "scripts/$t.js" >> "$LOG" 2>&1
+            rc=$?
+            echo "===== $t exit=$rc =====" >> "$LOG"
+            if [ "$rc" -ne 0 ]; then failed=1; fi
+          done
+          cat "$LOG"
+          if [ "$failed" -ne 0 ]; then
+            cp "$LOG" "../ci-test-failure-${{ matrix.platform }}.log"
+            cd ..
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -B "ci-debug-${{ matrix.platform }}"
+            git add -f "ci-test-failure-${{ matrix.platform }}.log"
+            git commit -m "ci: backend test failure log (${{ matrix.platform }})" || true
+            git push -f origin "HEAD:refs/heads/ci-debug-${{ matrix.platform }}" || true
+            exit 1
+          fi
 
       - name: Prepare cloudflared.exe (Windows)
         if: matrix.platform == 'win'
