@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -78,8 +80,8 @@ internal fun SharedKeysScreen(runtime: BridgeRuntime, nav: BridgeNavigation) {
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "shared-key-intro") {
             Text(
@@ -91,7 +93,7 @@ internal fun SharedKeysScreen(runtime: BridgeRuntime, nav: BridgeNavigation) {
         }
         if (keys.isEmpty()) {
             item(key = "shared-key-empty") {
-                GatewayCard {
+                GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
                     Text("还没有分享 Key", fontWeight = FontWeight.Medium)
                     Text(
                         "创建后可以随时回到这里查看、复制、修改次数、有效期和可用模型。",
@@ -133,11 +135,11 @@ private fun SharedKeyCard(
 ) {
     var revealed by rememberSaveable(key.id) { mutableStateOf(false) }
     val status = key.status(now)
-    GatewayCard(contentPadding = 12.dp, spacing = 6.dp) {
+    GatewayCard(contentPadding = 10.dp, spacing = 4.dp) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 key.label.ifBlank { SharedApiKeys.DEFAULT_LABEL },
@@ -160,13 +162,16 @@ private fun SharedKeyCard(
                 softWrap = revealed,
                 overflow = TextOverflow.Ellipsis,
             )
-            IconButton(onClick = { revealed = !revealed }) {
+            IconButton(onClick = { revealed = !revealed }, modifier = Modifier.size(36.dp)) {
                 Icon(
                     if (revealed) BridgeIcons.Hidden else BridgeIcons.Visible,
                     if (revealed) "隐藏分享 Key" else "查看分享 Key",
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(onClick = onCopy) { Icon(BridgeIcons.Copy, "复制分享 Key") }
+            IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                Icon(BridgeIcons.Copy, "复制分享 Key", modifier = Modifier.size(20.dp))
+            }
         }
         Text(
             "次数 ${number(key.usedRequests)} / ${key.maxRequests?.let { number(it) } ?: "无限"} · " +
@@ -186,7 +191,11 @@ private fun SharedKeyCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+            TextButton(
+                onClick = onEdit,
+                modifier = Modifier.height(32.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) {
                 Text("编辑")
             }
         }
@@ -250,6 +259,14 @@ private fun SharedKeyAccountCheckRow(
 }
 
 private enum class SharedKeyAction { REGENERATE, RESET_USAGE, DELETE }
+
+@Composable
+private fun SharedKeySectionTitle(title: String) = Text(
+    title,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(start = 2.dp),
+)
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -493,11 +510,11 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).imePadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp).imePadding(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SectionTitle("基础")
-        GatewayCard {
+        SharedKeySectionTitle("基础")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             OutlinedTextField(
                 value = label,
                 onValueChange = { label = it.replace(Regex("[\\r\\n\\t]+"), " ").take(80) },
@@ -515,8 +532,8 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             ) { saveCaptures = it }
         }
 
-        SectionTitle("次数")
-        GatewayCard {
+        SharedKeySectionTitle("次数")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             ToggleSetting(
                 "不限次数",
                 unlimited,
@@ -547,8 +564,8 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             }
         }
 
-        SectionTitle("有效期")
-        GatewayCard {
+        SharedKeySectionTitle("有效期")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             ToggleSetting("永久有效", permanent) {
                 permanent = it
                 if (!it && expiresAt <= System.currentTimeMillis()) {
@@ -633,8 +650,8 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             }
         }
 
-        SectionTitle("速率")
-        GatewayCard {
+        SharedKeySectionTitle("速率")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             ToggleSetting(
                 "不限速率",
                 unlimitedRate,
@@ -662,8 +679,8 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             }
         }
 
-        SectionTitle("输入上下文")
-        GatewayCard {
+        SharedKeySectionTitle("输入上下文")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             Text(
                 "限制该 Key 单次请求的输入上下文大小（按估算 tokens 计）。留空 = 不限制；超过上限时本地直接拒绝，不请求上游、不扣分享 Key 次数。",
                 style = MaterialTheme.typography.bodySmall,
@@ -695,8 +712,8 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             )
         }
 
-        SectionTitle("账号")
-        GatewayCard {
+        SharedKeySectionTitle("账号")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             Text(
                 "管理员主 API Key 始终可以使用全部账号；这里限制当前 Key 可调度的后台账号。",
                 style = MaterialTheme.typography.bodySmall,
@@ -767,8 +784,8 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             }
         }
 
-        SectionTitle("模型")
-        GatewayCard {
+        SharedKeySectionTitle("模型")
+        GatewayCard(contentPadding = 10.dp, spacing = 6.dp) {
             ToggleSetting("仅允许指定模型", restrictModels, subtitle = "关闭时全部模型可用；基础模型会自动包含其思考等级变体。") {
                 restrictModels = it
             }
@@ -812,7 +829,7 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
         }
 
         if (page.keyId != null) {
-            SectionTitle("其他操作")
+            SharedKeySectionTitle("其他操作")
             GatewayCard(contentPadding = 6.dp, spacing = 0.dp) {
                 TextButton(
                     onClick = { confirmAction = SharedKeyAction.REGENERATE },
