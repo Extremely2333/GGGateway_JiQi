@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">GGGateway_JiQi</string>
+    <string name="gateway_service_description">GGGateway_JiQi 本地服务状态</string>
+    <string name="gateway_initialized">GGGateway_JiQi 本地服务已初始化</string>
+</resources>
