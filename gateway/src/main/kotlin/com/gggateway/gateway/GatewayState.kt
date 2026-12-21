@@ -411,6 +411,44 @@ class GatewayState(initial: GatewayPreferences, private val persist: suspend (Ga
         }
     }
 
+    /**
+     * 执行所有已到点的分享 Key「每天定时自动刷新」：清零已使用次数，按设置决定是否换成全新 Key。
+     * 已停用、已过期、未开启或今天已执行过的 Key 会被跳过；返回本次实际执行的记录。
+     */
+    suspend fun applyDueSharedKeyDailyRefreshes(
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<SharedKeyDailyRefreshOutcome> {
+        val outcomes = mutableListOf<SharedKeyDailyRefreshOutcome>()
+        update { current ->
+            val taken = current.sharedKeys.mapTo(HashSet()) { it.code }.apply { add(current.config.apiKey) }
+            var changed = false
+            val refreshed = current.sharedKeys.map { key ->
+                if (!SharedKeyDailyRefresh.isDue(key, now, zone)) key
+                else {
+                    changed = true
+                    val date = SharedKeyDailyRefresh.latestDueDate(key.dailyRefreshMinuteOfDay ?: return@map key, now, zone)
+                    val newCode = if (key.dailyRefreshRotateKey) {
+                        SharedApiKeys.generateCode(taken).also { taken.add(it) }
+                    } else null
+                    outcomes += SharedKeyDailyRefreshOutcome(
+                        keyId = key.id,
+                        label = key.label.ifBlank { SharedApiKeys.DEFAULT_LABEL },
+                        rotated = newCode != null,
+                        refreshedDate = date,
+                    )
+                    key.copy(
+                        code = newCode ?: key.code,
+                        usedRequests = 0,
+                        dailyRefreshLastDate = date,
+                    )
+                }
+            }
+            if (changed) current.copy(sharedKeys = refreshed) else current
+        }
+        return outcomes
+    }
+
     suspend fun regenerateSharedKey(id: String): String? {
         var generated: String? = null
         update { current ->

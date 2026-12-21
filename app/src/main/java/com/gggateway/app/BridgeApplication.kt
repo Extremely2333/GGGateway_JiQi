@@ -163,6 +163,25 @@ class BridgeRuntime(val context: Context) {
                 }
             }
         }
+        scope.launch {
+            while (true) {
+                try {
+                    val outcomes = state.applyDueSharedKeyDailyRefreshes()
+                    for (outcome in outcomes) {
+                        if (outcome.rotated) {
+                            logs.log("Keys", "定时刷新：已为「${outcome.label}」生成全新 Key，旧 Key 已失效，已使用次数清零", LogLevel.INFO)
+                        } else {
+                            logs.log("Keys", "定时刷新：已清零「${outcome.label}」已使用次数", LogLevel.INFO)
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    logs.log("Keys", "定时刷新检查失败：${error.message ?: error.javaClass.simpleName}", LogLevel.WARN)
+                }
+                delay(15_000L)
+            }
+        }
     }
 
     suspend fun awaitInitialization() { initialize.await() }

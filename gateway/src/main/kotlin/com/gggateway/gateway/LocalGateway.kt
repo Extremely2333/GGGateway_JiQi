@@ -468,7 +468,7 @@ class LocalGateway(
                 }.onFailure { logs.log("Capture", "请求与响应数据保存失败（${it.javaClass.simpleName}）", LogLevel.WARN) }.getOrNull() else null
                 keyReservation?.let { reservation ->
                     keyReservation = null
-                    sharedKeys.settle(reservation, end == InvocationStatus.SUCCESS)
+                    sharedKeys.settle(reservation)
                 }
                 trace.finish(end, code, errorMessage, captureId, response?.groundingSources ?: 0)
                 if (end != InvocationStatus.SUCCESS) logs.log("Request", "[${trace.record.id.take(6)}] HTTP $code $errorMessage", LogLevel.WARN)

@@ -57,6 +57,7 @@ import com.gggateway.gateway.Catalog
 import com.gggateway.gateway.InputContextEstimator
 import com.gggateway.gateway.SharedApiKey
 import com.gggateway.gateway.SharedApiKeys
+import com.gggateway.gateway.SharedKeyDailyRefresh
 import com.gggateway.gateway.SharedKeyStatus
 import java.util.Calendar
 
@@ -82,7 +83,7 @@ internal fun SharedKeysScreen(runtime: BridgeRuntime, nav: BridgeNavigation) {
     ) {
         item(key = "shared-key-intro") {
             Text(
-                "分享 Key 仅能调用接口，总次数在请求成功后才扣减；失败不扣次数。所有 Key 共用本机账号额度。",
+                "分享 Key 仅能调用接口；每发起一次调用扣 1 次，成功、失败或取消都计入（本地拦截的不扣）。所有 Key 共用本机账号额度。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 2.dp),
@@ -279,6 +280,11 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
     var inputContextText by rememberSaveable(pageKey) {
         mutableStateOf(base.maxInputTokens?.toString().orEmpty())
     }
+    var dailyRefreshEnabled by rememberSaveable(pageKey) { mutableStateOf(base.dailyRefreshEnabled) }
+    var dailyRefreshMinute by rememberSaveable(pageKey) {
+        mutableStateOf(base.dailyRefreshMinuteOfDay ?: SharedKeyDailyRefresh.DEFAULT_MINUTE_OF_DAY)
+    }
+    var dailyRefreshRotate by rememberSaveable(pageKey) { mutableStateOf(base.dailyRefreshRotateKey) }
     var restrictModels by rememberSaveable(pageKey) { mutableStateOf(base.allowedModels != null) }
     var selectedModels by rememberSaveable(pageKey) {
         mutableStateOf(ArrayList(base.allowedModels.orEmpty()))
@@ -349,6 +355,14 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
         val allowedAccounts = if (accountScope == SharedKeyAccountScope.ACCOUNTS) selectedAccounts.toList() else null
         if (accountScope == SharedKeyAccountScope.TIERS && allowedTiers.isNullOrEmpty()) return
         if (accountScope == SharedKeyAccountScope.ACCOUNTS && allowedAccounts.isNullOrEmpty()) return
+        val dailyScheduleChanged = dailyRefreshEnabled != base.dailyRefreshEnabled ||
+            (dailyRefreshEnabled && dailyRefreshMinute != base.dailyRefreshMinuteOfDay)
+        val dailyRefreshLastDate = when {
+            !dailyRefreshEnabled -> base.dailyRefreshLastDate
+            dailyScheduleChanged || base.dailyRefreshLastDate == null ->
+                SharedKeyDailyRefresh.latestDueDate(dailyRefreshMinute, now)
+            else -> base.dailyRefreshLastDate
+        }
         nav.pageBusy = true
         scope.perform(runtime) {
             try {
@@ -361,6 +375,10 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
                             saveCaptures = saveCaptures,
                             maxRequests = maxRequests,
                             expiresAt = if (permanent) null else expiresAt,
+                            dailyRefreshEnabled = dailyRefreshEnabled,
+                            dailyRefreshMinuteOfDay = dailyRefreshMinute,
+                            dailyRefreshRotateKey = dailyRefreshRotate,
+                            dailyRefreshLastDate = dailyRefreshLastDate,
                             requestsPerMinute = requestsPerMinute,
                             maxInputTokens = maxInputTokens,
                             allowedModels = allowedModels,
@@ -377,6 +395,10 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
                             saveCaptures = saveCaptures,
                             maxRequests = maxRequests,
                             expiresAt = if (permanent) null else expiresAt,
+                            dailyRefreshEnabled = dailyRefreshEnabled,
+                            dailyRefreshMinuteOfDay = dailyRefreshMinute,
+                            dailyRefreshRotateKey = dailyRefreshRotate,
+                            dailyRefreshLastDate = dailyRefreshLastDate,
                             requestsPerMinute = requestsPerMinute,
                             maxInputTokens = maxInputTokens,
                             allowedModels = allowedModels,
@@ -423,6 +445,16 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             current.get(Calendar.YEAR),
             current.get(Calendar.MONTH),
             current.get(Calendar.DAY_OF_MONTH),
+        ).show()
+    }
+
+    fun chooseDailyRefreshTime() {
+        TimePickerDialog(
+            context,
+            { _, hour, minute -> dailyRefreshMinute = hour * 60 + minute },
+            dailyRefreshMinute / 60,
+            dailyRefreshMinute % 60,
+            true,
         ).show()
     }
 
@@ -488,7 +520,7 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
             ToggleSetting(
                 "不限次数",
                 unlimited,
-                subtitle = "只有成功完成的请求才扣 1 次，失败不扣。",
+                subtitle = "每发起一次调用扣 1 次，成功、失败或取消都计入。",
             ) { unlimited = it }
             if (!unlimited) {
                 OutlinedTextField(
@@ -543,6 +575,61 @@ internal fun SharedKeyEditScreen(runtime: BridgeRuntime, nav: BridgeNavigation, 
                 if (expiryInvalid) {
                     Text("到期时间必须晚于当前时间", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            HorizontalDivider()
+            ToggleSetting(
+                "每天定时自动刷新",
+                dailyRefreshEnabled,
+                subtitle = "每天到点自动把已使用次数清零；可选是否同时换成全新 Key。",
+            ) { dailyRefreshEnabled = it }
+            if (dailyRefreshEnabled) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "刷新时间：每天 ${SharedKeyDailyRefresh.formatMinuteOfDay(dailyRefreshMinute)}",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    )
+                    TextButton(
+                        onClick = { chooseDailyRefreshTime() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        enabled = !nav.pageBusy,
+                    ) { Text("选择时间") }
+                }
+                Text(
+                    "到点后",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !dailyRefreshRotate,
+                        onClick = { dailyRefreshRotate = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    ) { Text("继续用当前 Key") }
+                    SegmentedButton(
+                        selected = dailyRefreshRotate,
+                        onClick = { dailyRefreshRotate = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    ) { Text("换成全新 Key") }
+                }
+                Text(
+                    if (dailyRefreshRotate) {
+                        "到点后清零次数并生成一条全新的 JiQi- Key，旧 Key 立即失效；需要回本页复制新 Key 并更新客户端。"
+                    } else {
+                        "到点后只清零已使用次数，Key 字符串保持不变，客户端无需修改配置。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "已过期或已停用的 Key 不会刷新；到点时若 App 未运行，下次打开会补执行一次。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

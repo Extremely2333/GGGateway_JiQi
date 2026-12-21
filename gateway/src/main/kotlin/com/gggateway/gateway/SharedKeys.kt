@@ -7,6 +7,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 
 enum class SharedKeyStatus(val label: String) {
@@ -29,6 +32,14 @@ data class SharedApiKey(
     val usedRequests: Long = 0,
     /** null means never expires. */
     val expiresAt: Long? = null,
+    /** 每天定时自动刷新：是否开启（默认关闭）。 */
+    val dailyRefreshEnabled: Boolean = false,
+    /** 每天自动刷新时间点（当天 0 点起的分钟数，0..1439）。 */
+    val dailyRefreshMinuteOfDay: Int? = null,
+    /** 到点刷新时是否同时生成全新 Key 字符串（旧 Key 立即失效）。 */
+    val dailyRefreshRotateKey: Boolean = false,
+    /** 最近一次已执行的定时刷新本地日期（yyyy-MM-dd），用于避免同一天重复执行并支持补刷。 */
+    val dailyRefreshLastDate: String? = null,
     /** null means unlimited. */
     val requestsPerMinute: Int? = null,
     /** Estimated input context token limit; null means unlimited. */
@@ -65,6 +76,8 @@ data class SharedApiKey(
         code = SharedApiKeys.normalizeCode(code),
         maxRequests = maxRequests?.takeIf { it > 0 },
         usedRequests = usedRequests.coerceAtLeast(0),
+        dailyRefreshMinuteOfDay = dailyRefreshMinuteOfDay?.takeIf { it in 0..1439 },
+        dailyRefreshLastDate = dailyRefreshLastDate?.trim()?.takeIf { it.isNotEmpty() },
         requestsPerMinute = requestsPerMinute?.takeIf { it > 0 }?.coerceAtMost(SharedApiKeys.MAX_REQUESTS_PER_MINUTE),
         maxInputTokens = maxInputTokens?.takeIf { it > 0 }?.coerceAtMost(InputContextEstimator.MAX_INPUT_TOKENS),
         allowedModels = allowedModels?.let { models ->
@@ -133,12 +146,44 @@ internal sealed interface GatewayIdentity {
 
 internal class SharedKeyReservation(val keyId: String)
 
+data class SharedKeyDailyRefreshOutcome(
+    val keyId: String,
+    val label: String,
+    val rotated: Boolean,
+    val refreshedDate: String,
+)
+
+object SharedKeyDailyRefresh {
+    const val DEFAULT_MINUTE_OF_DAY = 16 * 60
+
+    fun formatMinuteOfDay(minuteOfDay: Int): String {
+        val minute = minuteOfDay.coerceIn(0, 1439)
+        return String.format(Locale.ROOT, "%02d:%02d", minute / 60, minute % 60)
+    }
+
+    /** 最近一次已到点的刷新日期（本机时区，yyyy-MM-dd）；未到点时为昨天的日期。 */
+    fun latestDueDate(minuteOfDay: Int, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val minute = minuteOfDay.coerceIn(0, 1439)
+        val local = Instant.ofEpochMilli(now).atZone(zone)
+        val todayScheduled = local.toLocalDate().atTime(minute / 60, minute % 60).atZone(zone)
+        val due = if (!local.isBefore(todayScheduled)) todayScheduled else todayScheduled.minusDays(1)
+        return due.toLocalDate().toString()
+    }
+
+    fun isDue(key: SharedApiKey, now: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        if (!key.enabled || !key.dailyRefreshEnabled) return false
+        val minute = key.dailyRefreshMinuteOfDay?.takeIf { it in 0..1439 } ?: return false
+        if (key.expiresAt != null && now >= key.expiresAt) return false
+        return key.dailyRefreshLastDate != latestDueDate(minute, now, zone)
+    }
+}
+
 /**
- * Enforces per-key access, request rate and successful-request quotas.
+ * Enforces per-key access, request rate and request quotas.
  *
- * Quota reservations are in memory and are only committed to persisted usage after a request
- * finishes successfully. This keeps "only successful requests count" exact even when several
- * requests race for the last remaining use.
+ * Quota reservations are in memory; once a request is admitted and a reservation is taken,
+ * it always commits one use even when the request fails or is cancelled. Only requests rejected
+ * locally before reservation (permissions, rate limit, input context limit, exhaustion) stay free.
  */
 internal class SharedKeyGate(
     private val state: GatewayState,
@@ -189,11 +234,10 @@ internal class SharedKeyGate(
         SharedKeyReservation(keyId)
     }
 
-    suspend fun settle(reservation: SharedKeyReservation, success: Boolean) = withContext(NonCancellable) {
+    suspend fun settle(reservation: SharedKeyReservation) = withContext(NonCancellable) {
         lock.withLock {
             val active = reserved[reservation.keyId] ?: 0
             if (active <= 1) reserved.remove(reservation.keyId) else reserved[reservation.keyId] = active - 1
-            if (!success) return@withLock
             val now = clock()
             try {
                 state.update { current -> current.withSharedKeyUse(reservation.keyId, now) }

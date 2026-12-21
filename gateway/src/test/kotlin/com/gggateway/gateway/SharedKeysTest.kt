@@ -111,7 +111,7 @@ class SharedKeysTest {
         assertNull(gate.consumeRate(key.id))
     }
 
-    @Test fun failedRequestsReleaseReservationsAndOnlySuccessesPersistUses() = runBlocking {
+    @Test fun failedRequestsReleaseReservationsAndStillPersistUses() = runBlocking {
         val key = SharedApiKey(code = SharedApiKeys.generateCode(), maxRequests = 1)
         val saved = mutableListOf<GatewayPreferences>()
         var now = 5_000L
@@ -121,18 +121,93 @@ class SharedKeysTest {
         val failed = gate.reserve(key.id)
         val blocked = runCatching { gate.reserve(key.id) }
         assertTrue(blocked.isFailure && blocked.exceptionOrNull() is GatewayFailure)
-        gate.settle(failed, success = false)
-        assertEquals(0, state.snapshot.sharedKeys.single().usedRequests)
-        assertTrue(saved.isEmpty())
-
-        val success = gate.reserve(key.id)
-        gate.settle(success, success = true)
-        assertEquals(1, state.snapshot.sharedKeys.single().usedRequests)
+        gate.settle(failed)
+        assertEquals(1L, state.snapshot.sharedKeys.single().usedRequests)
         assertEquals(now, state.snapshot.sharedKeys.single().lastUsedAt)
         assertEquals(1, saved.size)
-        assertEquals(1, saved.single().sharedKeys.single().usedRequests)
+        assertEquals(1L, saved.single().sharedKeys.single().usedRequests)
+        assertEquals(SharedKeyStatus.EXHAUSTED, state.snapshot.sharedKeys.single().status(now))
         val exhausted = runCatching { gate.reserve(key.id) }
         assertTrue(exhausted.isFailure && exhausted.exceptionOrNull() is GatewayFailure)
+    }
+
+    @Test fun successfulRequestsStillConsumeQuotaOnce() = runBlocking {
+        val key = SharedApiKey(code = SharedApiKeys.generateCode(), maxRequests = 2)
+        val state = GatewayState(GatewayPreferences(sharedKeys = listOf(key))) {}
+        val gate = SharedKeyGate(state, clock = { 42L })
+        gate.settle(gate.reserve(key.id))
+        assertEquals(1L, state.snapshot.sharedKeys.single().usedRequests)
+        gate.settle(gate.reserve(key.id))
+        assertEquals(2L, state.snapshot.sharedKeys.single().usedRequests)
+        assertEquals(SharedKeyStatus.EXHAUSTED, state.snapshot.sharedKeys.single().status(42L))
+    }
+
+    @Test fun dailyRefreshClearsUsageKeepsOrRotatesKeyAndRunsOncePerDay() = runBlocking {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val before = java.time.ZonedDateTime.of(2026, 12, 22, 15, 59, 0, 0, zone).toInstant().toEpochMilli()
+        val due = java.time.ZonedDateTime.of(2026, 12, 22, 16, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val lastDate = SharedKeyDailyRefresh.latestDueDate(16 * 60, before, zone)
+        assertEquals("2026-12-21", lastDate)
+        val sameCode = SharedApiKeys.generateCode()
+        val rotateCode = SharedApiKeys.generateCode(setOf(sameCode))
+        val sameKey = SharedApiKey(label = "same", code = sameCode, maxRequests = 1, usedRequests = 1,
+            dailyRefreshEnabled = true, dailyRefreshMinuteOfDay = 16 * 60, dailyRefreshRotateKey = false,
+            dailyRefreshLastDate = lastDate)
+        val rotateKey = SharedApiKey(label = "rotate", code = rotateCode, maxRequests = 2, usedRequests = 2,
+            dailyRefreshEnabled = true, dailyRefreshMinuteOfDay = 16 * 60, dailyRefreshRotateKey = true,
+            dailyRefreshLastDate = lastDate)
+        val disabledKey = SharedApiKey(label = "disabled", code = SharedApiKeys.generateCode(), usedRequests = 1,
+            enabled = false, dailyRefreshEnabled = true, dailyRefreshMinuteOfDay = 16 * 60, dailyRefreshLastDate = lastDate)
+        val expiredKey = SharedApiKey(label = "expired", code = SharedApiKeys.generateCode(), usedRequests = 1,
+            expiresAt = due - 1, dailyRefreshEnabled = true, dailyRefreshMinuteOfDay = 16 * 60, dailyRefreshLastDate = lastDate)
+        val offKey = SharedApiKey(label = "off", code = SharedApiKeys.generateCode(), usedRequests = 1,
+            dailyRefreshEnabled = false, dailyRefreshMinuteOfDay = 16 * 60, dailyRefreshLastDate = lastDate)
+        val saved = mutableListOf<GatewayPreferences>()
+        val state = GatewayState(GatewayPreferences(sharedKeys = listOf(sameKey, rotateKey, disabledKey, expiredKey, offKey))) { saved += it }
+
+        assertTrue(state.applyDueSharedKeyDailyRefreshes(before, zone).isEmpty())
+        assertTrue(saved.isEmpty())
+
+        val outcomes = state.applyDueSharedKeyDailyRefreshes(due, zone)
+        assertEquals(setOf("same", "rotate"), outcomes.map { it.label }.toSet())
+        assertTrue(outcomes.single { it.label == "rotate" }.rotated)
+        assertFalse(outcomes.single { it.label == "same" }.rotated)
+        val refreshed = state.snapshot.sharedKeys.associateBy { it.label }
+        assertEquals(sameCode, refreshed.getValue("same").code)
+        assertEquals(0L, refreshed.getValue("same").usedRequests)
+        assertEquals("2026-12-22", refreshed.getValue("same").dailyRefreshLastDate)
+        assertEquals(SharedKeyStatus.ACTIVE, refreshed.getValue("same").status(due))
+        val newCode = refreshed.getValue("rotate").code
+        assertTrue(newCode.startsWith("JiQi-"))
+        assertTrue(SharedApiKeys.validCode(newCode))
+        assertTrue(newCode != rotateCode)
+        assertEquals(0L, refreshed.getValue("rotate").usedRequests)
+        assertEquals(SharedKeyStatus.ACTIVE, refreshed.getValue("rotate").status(due))
+        assertNull(SharedApiKeys.matchCode(listOf(refreshed.getValue("rotate")), listOf(rotateCode)))
+        assertEquals(refreshed.getValue("rotate").id, SharedApiKeys.matchCode(listOf(refreshed.getValue("rotate")), listOf(newCode))?.id)
+        assertEquals(1L, refreshed.getValue("disabled").usedRequests)
+        assertEquals(1L, refreshed.getValue("expired").usedRequests)
+        assertEquals(1L, refreshed.getValue("off").usedRequests)
+        assertTrue(saved.isNotEmpty())
+
+        assertTrue(state.applyDueSharedKeyDailyRefreshes(due + 1_000L, zone).isEmpty())
+        val nextDay = java.time.ZonedDateTime.of(2026, 12, 23, 16, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(setOf("same", "rotate"), state.applyDueSharedKeyDailyRefreshes(nextDay, zone).map { it.label }.toSet())
+        assertEquals(sameCode, state.snapshot.sharedKeys.first { it.label == "same" }.code)
+        assertTrue(state.snapshot.sharedKeys.first { it.label == "rotate" }.code != newCode)
+    }
+
+    @Test fun dailyRefreshCatchesUpMissedDayOnNextLaunch() = runBlocking {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val yesterdayDue = java.time.ZonedDateTime.of(2026, 12, 22, 16, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val baseline = SharedKeyDailyRefresh.latestDueDate(16 * 60, yesterdayDue - 60_000L, zone)
+        val key = SharedApiKey(label = "missed", code = SharedApiKeys.generateCode(), usedRequests = 3,
+            dailyRefreshEnabled = true, dailyRefreshMinuteOfDay = 16 * 60, dailyRefreshLastDate = baseline)
+        val state = GatewayState(GatewayPreferences(sharedKeys = listOf(key))) {}
+        val nextMorning = java.time.ZonedDateTime.of(2026, 12, 23, 10, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val outcomes = state.applyDueSharedKeyDailyRefreshes(nextMorning, zone)
+        assertEquals(listOf("missed"), outcomes.map { it.label })
+        assertEquals(0L, state.snapshot.sharedKeys.single().usedRequests)
     }
 
     @Test fun concurrentRequestsCannotOverspendTheLastAvailableUse() = runBlocking {
@@ -152,7 +227,7 @@ class SharedKeysTest {
         val state = GatewayState(GatewayPreferences(sharedKeys = listOf(key))) { throw IOException("disk full") }
         val gate = SharedKeyGate(state, clock = { 42L }, onPersistFailure = { failures++ })
         val reservation = gate.reserve(key.id)
-        gate.settle(reservation, success = true)
+        gate.settle(reservation)
         assertEquals(1, state.snapshot.sharedKeys.single().usedRequests)
         assertEquals(42L, state.snapshot.sharedKeys.single().lastUsedAt)
         assertEquals(1, failures)

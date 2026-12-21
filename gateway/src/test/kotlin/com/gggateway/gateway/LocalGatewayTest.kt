@@ -163,13 +163,13 @@ class LocalGatewayTest {
         }
     }
 
-    @Test fun sharedKeyModelRestrictionAndSuccessfulUseQuotaWorkWithoutChargingFailures() = runBlocking {
+    @Test fun sharedKeyModelRestrictionAndFailedRequestsConsumeQuota() = runBlocking {
         val code = SharedApiKeys.generateCode()
         val account = Account(label = "fixture", signedIn = true)
         val shared = SharedApiKey(
             label = "share",
             code = code,
-            maxRequests = 1,
+            maxRequests = 2,
             allowedModels = listOf("gemini-4-neon"),
         )
         var failUpstream = true
@@ -188,18 +188,19 @@ class LocalGatewayTest {
             assertEquals(403, disallowed.statusCode())
             assertContains(disallowed.body(), "分享 Key 不能使用模型")
             assertEquals(0, service.upstreamRequests.get())
+            assertEquals(0L, service.state.snapshot.sharedKeys.single().usedRequests)
 
             val beforeFailure = service.invocations.revision.value
             val failure = service.request("/v1/chat/completions", chat, key = code)
             assertTrue(failure.statusCode() >= 400)
             withTimeout(5_000) { service.invocations.revision.first { it > beforeFailure } }
-            assertEquals(0, service.state.snapshot.sharedKeys.single().usedRequests)
+            assertEquals(1L, service.state.snapshot.sharedKeys.single().usedRequests)
 
             failUpstream = false
             val success = service.request("/v1/chat/completions", chat, key = code)
             assertEquals(200, success.statusCode())
             withTimeout(5_000) {
-                service.state.state.first { it.sharedKeys.single().usedRequests == 1L }
+                service.state.state.first { it.sharedKeys.single().usedRequests == 2L }
             }
 
             val exhausted = service.request("/v1/chat/completions", chat, key = code)
