@@ -194,7 +194,9 @@ class LocalGatewayTest {
             val failure = service.request("/v1/chat/completions", chat, key = code)
             assertTrue(failure.statusCode() >= 400)
             withTimeout(5_000) { service.invocations.revision.first { it > beforeFailure } }
-            assertEquals(1L, service.state.snapshot.sharedKeys.single().usedRequests)
+            withTimeout(5_000) {
+                service.state.state.first { it.sharedKeys.single().usedRequests == 1L }
+            }
 
             failUpstream = false
             val success = service.request("/v1/chat/completions", chat, key = code)
