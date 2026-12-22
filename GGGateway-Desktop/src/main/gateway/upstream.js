@@ -19,6 +19,7 @@ const {
 } = require('./accounts');
 const tiers = require('./tiers');
 const waa = require('./waa');
+const sessionRotate = require('./sessionRotate');
 const { parseListModels } = require('./catalog');
 const { parseSetCookies } = require('./waa');
 
@@ -392,14 +393,14 @@ class MakerSuiteClient {
     return models;
   }
 
-  async fetchBenefitTier(accountId, { confirmingLogin = false, allowWhenStopped = false } = {}) {
-    if (!(allowWhenStopped || this.networkingEnabled)) return null;
-    if (this.pool.regionPauseMessage) return null;
+  async probeBenefitTier(accountId, { confirmingLogin = false, allowWhenStopped = false } = {}) {
+    if (!(allowWhenStopped || this.networkingEnabled)) return { ok: false, status: 'skipped', reason: 'service_stopped' };
+    if (this.pool.regionPauseMessage) return { ok: false, status: 'skipped', reason: 'region_paused' };
     const profile = this.pool.profile(accountId);
-    if (!profile || (!confirmingLogin && !sessionHasSAPISID(profile.session))) return null;
-    if (this.pool.editingCredentials && this.pool.editingCredentials.has(accountId)) return null;
+    if (!profile || (!confirmingLogin && !sessionHasSAPISID(profile.session))) return { ok: false, status: 'skipped', reason: 'no_session' };
+    if (this.pool.editingCredentials && this.pool.editingCredentials.has(accountId)) return { ok: false, status: 'skipped', reason: 'editing' };
     const headers = this.buildHeaders(profile.session, BENEFIT_TIER_URL);
-    if (!headers) return null;
+    if (!headers) return { ok: false, status: 'skipped', reason: 'no_headers' };
     const startedAt = Date.now();
     const ctx = { controller: new AbortController(), cancelError: null };
     const callID = util.uuid();
@@ -407,12 +408,13 @@ class MakerSuiteClient {
     let r;
     try {
       r = await this._postOnce(BENEFIT_TIER_URL, Buffer.from('[]'), headers, 10000, ctx.controller.signal, { prefix: `[${accountId.slice(0, 6)}]` });
-    } catch {
+    } catch (e) {
       this.activeCalls.delete(callID);
-      return null;
+      if (ctx.cancelError) return { ok: false, status: 'cancelled' };
+      return { ok: false, status: 'network_error', message: e && e.message ? e.message : String(e) };
     }
     this.activeCalls.delete(callID);
-    if (ctx.cancelError) return null;
+    if (ctx.cancelError) return { ok: false, status: 'cancelled' };
     const durationMs = Math.max(0, Date.now() - startedAt);
     const rawText = r.buffer.toString('utf8');
     const failure = r.status === 200 ? null : new MakerSuiteHTTPError(r.status, rawText);
@@ -430,20 +432,126 @@ class MakerSuiteClient {
     }
     if (failure && failure.kind === 'unsupportedRegion') {
       this.pauseForRegion(failure.message, ctx);
-      return null;
+      return { ok: false, status: 'region_unsupported', httpStatus: r.status, message: failure.message };
     }
     const latest = this.pool.profile(accountId);
     if (!latest || latest.modelCatalogRevision !== profile.modelCatalogRevision
-      || latest.session.authUserIndex !== profile.session.authUserIndex) return null;
+      || latest.session.authUserIndex !== profile.session.authUserIndex) return { ok: false, status: 'session_changed', httpStatus: r.status };
     if (failure && failure.kind === 'verificationRequired') this.pool.markVerificationRequired(accountId, profile.modelCatalogRevision, failure.message);
     this.ingestSetCookies(r.setCookies, BENEFIT_TIER_URL, accountId, profile.modelCatalogRevision, profile.session.authUserIndex);
-    if (r.status !== 200) return null;
+    if (r.status === 401) return { ok: false, status: 'unauthorized', httpStatus: 401, failureKind: failure ? failure.kind : null, message: failure ? failure.message : '' };
+    if (r.status !== 200) return { ok: false, status: 'http_error', httpStatus: r.status, failureKind: failure ? failure.kind : null, message: failure ? failure.message : '' };
     const tier = parseBenefitTierResponse(cleaned);
-    if (!tier) return null;
+    if (!tier) return { ok: false, status: 'unparseable', httpStatus: r.status };
     if (confirmingLogin) this.pool.clearLoginRequired(accountId);
     this.pool.updateTier(accountId, tier);
     this.logger.info('Upstream', `账号[${profile.label}] 检测到等级：${tier}`);
-    return tier;
+    return { ok: true, status: 'ok', httpStatus: r.status, tier };
+  }
+
+  async fetchBenefitTier(accountId, options = {}) {
+    try {
+      const res = await this.probeBenefitTier(accountId, options);
+      return res && res.status === 'ok' ? res.tier : null;
+    } catch { return null; }
+  }
+
+  // ---------------- Web-session cookie rotation ----------------
+
+  _rotateCookiesRequest(headers, bodyBuffer, timeoutMs, signal) {
+    return new Promise((resolve, reject) => {
+      const req = https.request(sessionRotate.ROTATE_COOKIES_URL, {
+        method: 'POST',
+        headers: Object.assign({}, headers, { 'content-length': Buffer.byteLength(bodyBuffer) }),
+        timeout: timeoutMs,
+        signal,
+        agent: agentForHTTPS(),
+      }, (res) => {
+        const chunks = []; let size = 0;
+        res.on('data', (c) => { if (size < 64 * 1024) { chunks.push(c); size += c.length; } });
+        res.on('end', () => resolve({
+          status: res.statusCode || 0,
+          headers: headersToMap(res.headers),
+          setCookies: Array.isArray(res.headers['set-cookie']) ? res.headers['set-cookie'] : (res.headers['set-cookie'] ? [res.headers['set-cookie']] : []),
+          buffer: Buffer.concat(chunks),
+        }));
+        res.on('error', reject);
+      });
+      req.on('timeout', () => { const e = new Error('Cookie 轮换请求超时'); e.code = 'ETIMEDOUT'; req.destroy(e); });
+      req.on('error', reject);
+      if (bodyBuffer.length) req.write(bodyBuffer);
+      req.end();
+    });
+  }
+
+  _rotationLogText(snapshot) {
+    return (snapshot || []).filter((p) => p.present).map((p) => `${p.name} sha256:${p.sha8} expiresAt=${p.expiresAtIso || 'session'}`).join('；') || '无 __Secure-1PSIDTS / __Secure-3PSIDTS';
+  }
+
+  async rotateSessionCookies(accountId, { force = false } = {}) {
+    if (!this._rotationInFlight) this._rotationInFlight = new Map();
+    const key = String(accountId);
+    if (this._rotationInFlight.has(key)) return this._rotationInFlight.get(key);
+    const task = this._rotateSessionCookiesOnce(accountId, { force });
+    this._rotationInFlight.set(key, task);
+    try { return await task; } finally { this._rotationInFlight.delete(key); }
+  }
+
+  async _rotateSessionCookiesOnce(accountId, { force = false } = {}) {
+    if (!this.networkingEnabled) return { ok: false, status: 'service_stopped', rotated: [] };
+    if (this.pool.regionPauseMessage) return { ok: false, status: 'region_paused', rotated: [] };
+    const profile = this.pool.profile(accountId);
+    if (!profile) return { ok: false, status: 'no_account', rotated: [] };
+    if (!profile.isEnabled) return { ok: false, status: 'disabled', rotated: [] };
+    if (profile.loginRequired === true) return { ok: false, status: 'login_required', rotated: [] };
+    if (this.pool.editingCredentials && this.pool.editingCredentials.has(accountId)) return { ok: false, status: 'editing', rotated: [] };
+    if (!sessionHasSAPISID(profile.session)) return { ok: false, status: 'no_sapisid', rotated: [] };
+    const headers = sessionRotate.buildRotateHeaders(profile.session);
+    if (!headers) return { ok: false, status: 'no_sapisid', rotated: [] };
+    const before = sessionRotate.psidtsSnapshot(profile.session);
+    const ctx = { controller: new AbortController(), cancelError: null };
+    const callID = util.uuid();
+    this.activeCalls.set(callID, ctx);
+    let r;
+    try {
+      r = await this._rotateCookiesRequest(headers, Buffer.from(sessionRotate.ROTATE_COOKIES_BODY, 'utf8'), 10000, ctx.controller.signal);
+    } catch (e) {
+      this.activeCalls.delete(callID);
+      if (ctx.cancelError) return { ok: false, status: 'cancelled', rotated: [] };
+      const message = e && e.message ? e.message : String(e);
+      this.logger.warn('Session', `账号[${profile.label}] Cookie 轮换请求失败：${message}`);
+      return { ok: false, status: 'network_error', rotated: [], message };
+    }
+    this.activeCalls.delete(callID);
+    if (ctx.cancelError) return { ok: false, status: 'cancelled', rotated: [] };
+    if (r.status === 401 || r.status === 403) {
+      this.logger.warn('Session', `账号[${profile.label}] Cookie 轮换端点返回 HTTP ${r.status}（登录态可能已失效）`);
+      return { ok: false, status: 'unauthorized', httpStatus: r.status, rotated: [] };
+    }
+    if (r.status !== 200) {
+      this.logger.warn('Session', `账号[${profile.label}] Cookie 轮换端点返回 HTTP ${r.status}`);
+      return { ok: false, status: 'http_error', httpStatus: r.status, rotated: [] };
+    }
+    const latest = this.pool.profile(accountId);
+    if (!latest || latest.modelCatalogRevision !== profile.modelCatalogRevision
+      || latest.session.authUserIndex !== profile.session.authUserIndex) return { ok: false, status: 'session_changed', rotated: [] };
+    const applied = sessionRotate.applyRotateResponse(latest.session, r.setCookies, Date.now());
+    if (applied.merged) {
+      latest.session.cookies = applied.merged;
+      latest.session.updatedAt = Date.now();
+      try { this.pool._save(); } catch { /* ignore */ }
+    }
+    const responseCookieNames = applied.parsedNames || [];
+    if (applied.rotated.length) {
+      const after = sessionRotate.psidtsSnapshot(latest.session);
+      this.logger.info('Session', `账号[${profile.label}] Cookie 轮换成功：${this._rotationLogText(after)}`);
+      return {
+        ok: true, status: 'rotated', httpStatus: r.status, rotated: applied.rotated,
+        appliedNames: applied.applied, responseCookieNames, before, after,
+      };
+    }
+    this.logger.warn('Session', `账号[${profile.label}] Cookie 轮换响应未包含新的 __Secure-1PSIDTS（响应 Cookie：${responseCookieNames.join(', ') || '无'}；当前 ${this._rotationLogText(before)}）`);
+    return { ok: false, status: applied.reason || 'no_psidts', httpStatus: r.status, rotated: [], appliedNames: applied.applied, responseCookieNames, before };
   }
 
   async signRequest(ctx, accountId, accountRevision, model, digest, promptSample, requestID, refreshSession, previousRevision) {
@@ -685,8 +793,17 @@ class MakerSuiteClient {
           if (action.action === 'refreshSession') {
             authRefreshUsed = true;
             forceRebootstrap = true;
-            trace.retry(`${account.label} · 刷新登录后重试`);
-            this.logger.warn('Upstream', `[${requestID}] 账号[${account.label}] 将刷新登录态并重试`);
+            // 401 self-heal: try one real web-cookie rotation (RotateCookies) before rebuilding the
+            // signer bridge, so the retry uses a fresh __Secure-1PSIDTS. At most once per request
+            // (authRefreshUsed gates the retry; a second 401 falls through to requireLogin).
+            let rotated = null;
+            const rotateOn = this.getConfig().sessionRotateEnabled !== false;
+            if (rotateOn) {
+              try { rotated = await this.rotateSessionCookies(account.id, { force: true }); } catch { rotated = null; }
+            }
+            const rotatedNote = !rotateOn ? '未开启会话自动续期，' : (rotated && rotated.ok ? '已轮换 Cookie 并' : 'Cookie 轮换未产生新值，');
+            trace.retry(`${account.label} · ${rotatedNote}刷新登录后重试`);
+            this.logger.warn('Upstream', `[${requestID}] 账号[${account.label}] 返回 401/认证失败，${rotatedNote}重建签名桥并重试`);
             continue;
           }
           if (action.action === 'requireLogin') {

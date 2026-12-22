@@ -2,6 +2,7 @@
 // Standalone smoke test for LocalHTTPServer (no Electron required):
 //   node scripts/test-local-server.js
 const http = require('http');
+const crypto = require('crypto');
 const assert = require('assert');
 const util = require('../src/main/util');
 const { LocalHTTPServer, canonicalPath, parseGeminiAction, isWebOrigin, isAllowedHost, browserOrigin } = require('../src/main/gateway/localServer');
@@ -25,6 +26,8 @@ function makeChunk(text, extra = {}) {
 const usage = (p, c) => ({ promptTokenCount: p, candidatesTokenCount: c, thoughtsTokenCount: 0, cachedContentTokenCount: 0, totalTokenCount: p + c, toolUsePromptTokenCount: 0 });
 
 let offlineError = null;
+let streamDelayMs = 0;
+let delayError = null;
 const upstream = {
   enabled: false,
   calls: [],
@@ -39,6 +42,8 @@ const upstream = {
     const last = params.geminiBody.contents[params.geminiBody.contents.length - 1];
     const text = last && last.parts && last.parts[0] && typeof last.parts[0].text === 'string' ? last.parts[0].text : '';
     if (text.includes('FAIL')) throw mkError('notSignedIn');
+    if (streamDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, streamDelayMs));
+    if (delayError) { const e = delayError; delayError = null; throw e; }
     if (params.capture) { params.capture.beginAttempt(); params.capture.setWireBody('{"mockWire":true}'); params.capture.appendUpstreamData(Buffer.from(')]}\'\nmock-raw-upstream')); }
     const emit = (c) => { params.trace.observe(c); return c; };
     yield emit(makeChunk('Hello', { usageMetadata: usage(5, 2) }));
@@ -268,6 +273,17 @@ async function main() {
   r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${keyC.code}` }, body: JSON.stringify({ model: 'pg-gemini-3.8-flash', messages: [{ role: 'user', content: '你好' }] }) });
   assert.strictEqual(r.status, 200, r.text);
   assert.strictEqual(sharedKeys.key(keyC.id).usedRequests, 1, 'successful request counts once after context check');
+  // v0.1.10 parity: a request admitted (reservation taken) counts even when it fails or is cancelled.
+  const keyD = sharedKeys.createKey(config.localAPIKey, () => ({ label: '失败计数', maxRequests: 3 }));
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${keyD.code}` }, body: JSON.stringify({ model: 'pg-gemini-3.8-flash', messages: [{ role: 'user', content: 'FAIL' }] }) });
+  assert.notStrictEqual(r.status, 200, 'FAIL request should not succeed: ' + r.status);
+  assert.strictEqual(sharedKeys.key(keyD.id).usedRequests, 1, 'failed upstream request consumes shared key quota');
+  r = await req(port, { method: 'POST', path: '/v1beta/models/pg-gemini-3.8-flash:streamGenerateContent?alt=sse', headers: { authorization: `Bearer ${keyD.code}` }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'FAIL' }] }] }) });
+  assert.notStrictEqual(r.status, 200, 'FAIL gemini stream should not succeed: ' + r.status);
+  assert.strictEqual(sharedKeys.key(keyD.id).usedRequests, 2, 'failed gemini stream consumes shared key quota');
+  // Local pre-reservation rejections stay free: unauthorized model / exhausted rejections on keyA
+  // (earlier in this flow) did not add to its 2 counted generations.
+  assert.strictEqual(sharedKeys.key(keyA.id).usedRequests, 2, 'rejections before reservation are free');
   const keyB = sharedKeys.createKey(config.localAPIKey, () => ({ label: '限速', requestsPerMinute: 1 }));
   r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${keyB.code}` }, body: JSON.stringify({ model: 'pg-gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }) });
   assert.strictEqual(r.status, 200, r.text);
@@ -310,6 +326,84 @@ async function main() {
   const recsAll = invocations.list({ limit: 50 });
   const okRec = recsAll.find((x) => x.status === 'success' && x.protocolKind === 'OpenAI' && x.inputTokens === 5);
   assert(okRec, 'trace did not record usage tokens: ' + JSON.stringify(recsAll.find((x) => x.status === 'success')));
+
+  // ---- v0.1.6: tunnel pre-header keepalive (official cloudflared detection + configurable scope) ----
+  const fakeTunnelServer = Object.create(LocalHTTPServer.prototype);
+  fakeTunnelServer.tunnelOriginToken = crypto.randomBytes(32).toString('hex');
+  fakeTunnelServer.getTunnelHostnames = () => ['demo-abc.trycloudflare.com'];
+  const loop = { remoteAddress: '127.0.0.1' };
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { 'cf-ray': '8abc-SJC', 'cf-connecting-ip': '203.0.113.9' } }), true, 'loopback + Cloudflare edge headers without token is tunnel');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { 'cdn-loop': 'cloudflare; loops=1' } }), true, 'cdn-loop cloudflare is tunnel');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { host: 'demo-abc.trycloudflare.com:443' } }), true, 'known tunnel hostname is tunnel');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: { remoteAddress: '192.168.1.9' }, headers: { 'cf-ray': '8abc', 'cf-connecting-ip': '203.0.113.9', host: 'demo-abc.trycloudflare.com' } }), false, 'non-loopback is never tunnel');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { 'x-gg-tunnel-origin': 'wrong-token', 'cf-ray': '8abc' } }), false, 'wrong tunnel token is rejected');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { 'x-gg-tunnel-origin': fakeTunnelServer.tunnelOriginToken } }), true, 'valid tunnel token still accepted');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { host: '127.0.0.1:18080' } }), false, 'plain loopback host is not tunnel');
+  assert.strictEqual(fakeTunnelServer._isFromLocalTunnel({ socket: loop, headers: { host: 'unknown.example.com' } }), false, 'unknown hostname is not tunnel');
+
+  server._keepaliveTiming = { preHeaderDelayMs: 50, intervalMs: 70 };
+  config.sseKeepaliveEnabled = true;
+  config.tunnelPreHeaderKeepaliveEnabled = true;
+  config.preHeaderKeepaliveDelayMs = 12000;
+  const streamBody = JSON.stringify({ model: 'pg-gemini-3.8-flash', stream: true, messages: [{ role: 'user', content: 'hi' }] });
+  const geminiBody = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] });
+
+  // scope=tunnel: plain local request gets no early keepalive; SSE headers disable transforms
+  config.preHeaderKeepaliveScope = 'tunnel';
+  streamDelayMs = 260;
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${config.localAPIKey}` }, body: streamBody });
+  assert.strictEqual(r.status, 200, r.text);
+  assert(!r.text.includes(': keepalive'), 'scope=tunnel must not pre-keepalive plain local stream: ' + r.text.slice(0, 80));
+  assert.strictEqual(r.headers['cache-control'], 'no-cache, no-transform', 'SSE Cache-Control no-cache, no-transform');
+  assert.strictEqual(r.headers['x-accel-buffering'], 'no');
+  assert.strictEqual(r.headers['content-length'], undefined, 'SSE must not set Content-Length');
+  assert(r.text.endsWith('data: [DONE]\n\n') && r.text.includes('Hello'), 'stream content intact after delay');
+
+  // scope=tunnel: cloudflared-style request (cf-ray, no internal token) gets pre-header keepalive then 25s-style repeats (70ms in test)
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${config.localAPIKey}`, 'cf-ray': '8abc-SJC', 'cf-connecting-ip': '203.0.113.9' }, body: streamBody });
+  assert.strictEqual(r.status, 200, r.text);
+  assert(r.text.startsWith(': keepalive\n\n'), 'cf-header stream should pre-keepalive: ' + r.text.slice(0, 80));
+  assert(r.text.split(': keepalive\n\n').length - 1 >= 2, 'expected repeated keepalives before first packet: ' + r.text.slice(0, 120));
+  assert(r.text.endsWith('data: [DONE]\n\n') && r.text.includes('Hello'), 'cf-header stream content intact');
+
+  // scope=all: admin key and shared key authenticated streams get keepalive; unauthenticated is rejected before any 200
+  config.preHeaderKeepaliveScope = 'all';
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${config.localAPIKey}` }, body: streamBody });
+  assert(r.status === 200 && r.text.startsWith(': keepalive\n\n'), 'scope=all admin stream keepalive: ' + r.text.slice(0, 80));
+  const keyKeep = sharedKeys.createKey(config.localAPIKey, () => ({ label: '保活测试', maxRequests: 50 }));
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${keyKeep.code}` }, body: streamBody });
+  assert(r.status === 200 && r.text.startsWith(': keepalive\n\n'), 'scope=all shared-key stream keepalive: ' + r.text.slice(0, 80));
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', body: streamBody });
+  assert.strictEqual(r.status, 401, 'unauthenticated request must be rejected with 401, got: ' + r.status);
+  assert(!r.text.includes('keepalive'), 'unauthenticated response must not contain keepalive');
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: 'Bearer gemini-wrongkey' }, body: streamBody });
+  assert.strictEqual(r.status, 401, 'wrong key rejected before keepalive');
+
+  // Gemini SSE stream gets keepalive; Gemini non-SSE JSON array stream must never contain keepalive comments
+  r = await req(port, { method: 'POST', path: '/v1beta/models/pg-gemini-3.8-flash:streamGenerateContent?alt=sse', headers: { authorization: `Bearer ${config.localAPIKey}` }, body: geminiBody });
+  assert.strictEqual(r.status, 200, r.text);
+  assert(r.text.startsWith(': keepalive\n\n'), 'Gemini SSE pre-header keepalive: ' + r.text.slice(0, 80));
+  assert.strictEqual(r.headers['cache-control'], 'no-cache, no-transform');
+  assert(/data: \{/.test(r.text), 'Gemini SSE data frames present');
+  r = await req(port, { method: 'POST', path: '/v1beta/models/pg-gemini-3.8-flash:streamGenerateContent', headers: { authorization: `Bearer ${config.localAPIKey}` }, body: geminiBody });
+  assert.strictEqual(r.status, 200, r.text);
+  assert(r.text.startsWith('[') && r.text.endsWith(']'), 'Gemini non-SSE JSON array stream intact');
+  assert(!r.text.includes('keepalive'), 'Gemini non-SSE stream must not emit keepalive comments');
+
+  // early-committed headers then upstream failure: client gets explicit SSE error + [DONE], no hang/leak
+  delayError = mkError('transportError', '模拟上游失败', { status: 502 });
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${config.localAPIKey}` }, body: streamBody });
+  assert.strictEqual(r.status, 200, 'headers already committed early');
+  assert(r.text.startsWith(': keepalive\n\n'), 'early keepalive before failure');
+  assert(r.text.includes('"error"') && r.text.endsWith('data: [DONE]\n\n'), 'failure after early commit sends explicit SSE error and terminates: ' + r.text.slice(-160));
+  // scope=off disables pre-header keepalive even for tunnel-style requests
+  config.preHeaderKeepaliveScope = 'off';
+  r = await req(port, { method: 'POST', path: '/v1/chat/completions', headers: { authorization: `Bearer ${config.localAPIKey}`, 'cf-ray': '8abc-SJC' }, body: streamBody });
+  assert(r.status === 200 && !r.text.includes(': keepalive'), 'scope=off must not pre-keepalive');
+  config.preHeaderKeepaliveScope = 'tunnel';
+  streamDelayMs = 0;
+  server._keepaliveTiming = null;
+  console.log('tunnel pre-header keepalive OK');
 
   // stop while running
   await server.stop();

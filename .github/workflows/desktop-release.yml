@@ -109,7 +109,7 @@ jobs:
           LOG="backend-tests.log"
           : > "$LOG"
           failed=0
-          for t in test-content-digest test-local-server test-controller; do
+          for t in test-content-digest test-local-server test-controller test-session-rotate test-shared-key-refresh; do
             echo "===== node scripts/$t.js =====" >> "$LOG"
             node "scripts/$t.js" >> "$LOG" 2>&1
             rc=$?

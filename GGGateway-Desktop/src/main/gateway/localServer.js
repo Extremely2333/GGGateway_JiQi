@@ -21,7 +21,9 @@ const { mkError } = require('./upstream');
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const SSE_KEEPALIVE_INTERVAL_MS = 25000;
-const SSE_PRE_HEADER_KEEPALIVE_MS = 100000;
+const SSE_PRE_HEADER_KEEPALIVE_MS = 12000;
+const PRE_HEADER_DELAY_MIN_MS = 5000;
+const PRE_HEADER_DELAY_MAX_MS = 30000;
 const TUNNEL_ORIGIN_HEADER = 'x-gg-tunnel-origin';
 
 function httpErr(status, message) {
@@ -333,9 +335,17 @@ class LocalHTTPServer {
   constructor({
     getConfig, pool, upstream, signer = null, sharedKeys, invocations, rawTraffic, quota = null,
     replayStore, logger, catalogPersistence = null, getTunnelHostnames = null,
+    keepaliveTiming = null,
   }) {
     this.getConfig = getConfig || (() => ({}));
     this.getTunnelHostnames = typeof getTunnelHostnames === 'function' ? getTunnelHostnames : (() => []);
+    // Test-only timing override: { preHeaderDelayMs, intervalMs }. Production reads the delay from
+    // config (preHeaderKeepaliveDelayMs) and always uses the 25 s idle interval.
+    const timing = keepaliveTiming && typeof keepaliveTiming === 'object' ? keepaliveTiming : null;
+    this._keepaliveTiming = timing ? {
+      preHeaderDelayMs: Number.isFinite(Number(timing.preHeaderDelayMs)) ? Math.max(1, Math.trunc(Number(timing.preHeaderDelayMs))) : null,
+      intervalMs: Number.isFinite(Number(timing.intervalMs)) ? Math.max(1, Math.trunc(Number(timing.intervalMs))) : null,
+    } : null;
     this.pool = pool;
     this.upstream = upstream;
     this.signer = signer;
@@ -787,11 +797,63 @@ class LocalHTTPServer {
 
   _isFromLocalTunnel(req) {
     const addr = req.socket && req.socket.remoteAddress ? String(req.socket.remoteAddress) : '';
-    const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
-    if (!loopback) return false;
-    const token = req.headers[TUNNEL_ORIGIN_HEADER];
-    if (typeof token !== 'string') return false;
-    return localkey.matches(this.tunnelOriginToken, token);
+    if (!isLoopbackAddress(addr)) return false;
+    const headers = req.headers || {};
+    const token = headers[TUNNEL_ORIGIN_HEADER];
+    // The mobile apps' embedded tunnel client sends the internal marker header; if it is present it
+    // must match. Official cloudflared never sends it, so fall back to loopback + Cloudflare edge
+    // headers / a Host matching a hostname learned from the managed tunnel.
+    if (token !== undefined) {
+      return typeof token === 'string' && localkey.matches(this.tunnelOriginToken, token);
+    }
+    if (this._hasCloudflareEdgeHeaders(headers)) return true;
+    return this._hasKnownTunnelHostname(headers);
+  }
+
+  _hasCloudflareEdgeHeaders(headers) {
+    if (!headers) return false;
+    for (const name of ['cf-ray', 'cf-connecting-ip']) {
+      const v = headers[name];
+      if (typeof v === 'string' && v.trim()) return true;
+    }
+    const cdnLoop = headers['cdn-loop'];
+    return typeof cdnLoop === 'string' && cdnLoop.toLowerCase().includes('cloudflare');
+  }
+
+  _hasKnownTunnelHostname(headers) {
+    const rawHost = headers && typeof headers.host === 'string' ? headers.host.trim().toLowerCase() : '';
+    if (!rawHost) return false;
+    const m = /^(\[[0-9a-f:]+\]|[^:]+)(?::\d{1,5})?$/.exec(rawHost);
+    const hostname = m ? m[1] : rawHost;
+    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return false;
+    const known = this.getTunnelHostnames();
+    if (!Array.isArray(known) || !known.length) return false;
+    return known.some((h) => String(h || '').trim().toLowerCase() === hostname);
+  }
+
+  _preHeaderDelayMs(cfg) {
+    if (this._keepaliveTiming && this._keepaliveTiming.preHeaderDelayMs != null) return this._keepaliveTiming.preHeaderDelayMs;
+    const raw = cfg && cfg.preHeaderKeepaliveDelayMs != null ? Number(cfg.preHeaderKeepaliveDelayMs) : NaN;
+    if (!Number.isFinite(raw)) return SSE_PRE_HEADER_KEEPALIVE_MS;
+    return Math.min(PRE_HEADER_DELAY_MAX_MS, Math.max(PRE_HEADER_DELAY_MIN_MS, Math.trunc(raw)));
+  }
+
+  _keepaliveIntervalMs() {
+    if (this._keepaliveTiming && this._keepaliveTiming.intervalMs != null) return this._keepaliveTiming.intervalMs;
+    return SSE_KEEPALIVE_INTERVAL_MS;
+  }
+
+  // Before an upstream yields its first byte, commit 200 + text/event-stream early and keep writing
+  // ": keepalive" so intermediaries (Cloudflare ~100 s idle) do not drop the connection.
+  // Scope: 'tunnel' (default, detected tunnel requests only), 'all' (every authenticated stream),
+  // 'off'. Only called from handlers that already passed authentication.
+  _preHeaderDeadline(cfg, ctx, isSSE) {
+    if (!isSSE) return null;
+    if (cfg && cfg.tunnelPreHeaderKeepaliveEnabled === false) return null;
+    const scope = cfg && cfg.preHeaderKeepaliveScope != null ? String(cfg.preHeaderKeepaliveScope) : 'tunnel';
+    const allowed = scope === 'all' || (scope === 'tunnel' && !!ctx.fromTunnel);
+    if (!allowed) return null;
+    return Date.now() + this._preHeaderDelayMs(cfg);
   }
 
   // ---------------- Response helpers ----------------
@@ -830,7 +892,7 @@ class LocalHTTPServer {
     const contentType = asSSE ? 'text/event-stream' : 'application/json';
     const headers = Object.assign({
       'Content-Type': `${contentType}; charset=utf-8`,
-      'Cache-Control': 'no-cache',
+      'Cache-Control': asSSE ? 'no-cache, no-transform' : 'no-cache',
       'X-Accel-Buffering': 'no',
       Connection: 'close',
     }, corsHeaders(allowedOrigin));
@@ -1349,7 +1411,6 @@ class LocalHTTPServer {
         return;
       }
     }
-    let succeeded = false;
     try {
       const includeUsage = !(body.stream_options && typeof body.stream_options === 'object' && body.stream_options.include_usage === false);
       const { trace, captureEnabled } = this._recordStart(req, {
@@ -1372,7 +1433,6 @@ class LocalHTTPServer {
         try {
           this._writeReplayResponse(res, delivery, savedResponse, ctx.allowedOrigin);
           if (responseCapture) responseCapture.replaceClientResponse(savedResponse);
-          succeeded = true;
           this._recordFinish(recID, 'success', 200, null, null);
           await this._saveChatCaptureIfNeeded(Object.assign({}, commonCapture, {
             accountLabel: trace.accountLabel, httpStatus: 200, response: responseCapture,
@@ -1380,7 +1440,7 @@ class LocalHTTPServer {
           }));
         } catch (e) {
           const outcome = this._handleGenerationFailure(e, {
-            id: recID, kind: 'OpenAI', res, capture, streamFrames: null, listenerId: ctx.listenerId, allowedOrigin: ctx.allowedOrigin,
+            id: recID, kind: 'OpenAI', res, capture: responseCapture, streamFrames: null, listenerId: ctx.listenerId, allowedOrigin: ctx.allowedOrigin,
           });
           await this._saveChatCaptureIfNeeded(Object.assign({}, commonCapture, {
             accountLabel: trace.accountLabel, httpStatus: outcome.status, response: responseCapture,
@@ -1408,8 +1468,7 @@ class LocalHTTPServer {
           });
           const cfg = this.getConfig();
           const sseKeepaliveOn = cfg.sseKeepaliveEnabled !== false;
-          const preHeaderOn = cfg.tunnelPreHeaderKeepaliveEnabled !== false;
-          const preHeaderDeadline = (ctx.fromTunnel && preHeaderOn) ? Date.now() + SSE_PRE_HEADER_KEEPALIVE_MS : null;
+          const preHeaderDeadline = this._preHeaderDeadline(cfg, ctx, true);
           const channel = new AsyncChannel(upstreamStream);
           let committedEarly = false;
           let emittedAny = false;
@@ -1419,7 +1478,7 @@ class LocalHTTPServer {
               if (!sseHeadersSent) {
                 if (preHeaderDeadline != null) timeoutMs = Math.max(0, preHeaderDeadline - Date.now());
               } else if (sseKeepaliveOn || (committedEarly && !emittedAny)) {
-                timeoutMs = SSE_KEEPALIVE_INTERVAL_MS;
+                timeoutMs = this._keepaliveIntervalMs();
               }
               const next = await channel.next(timeoutMs);
               if (next.kind === 'timeout') {
@@ -1470,7 +1529,6 @@ class LocalHTTPServer {
           if (res.destroyed || res.writableEnded) throw abortErr();
           res.end('data: [DONE]\n\n');
           if (responseCapture) responseCapture.appendClientFrame('data: [DONE]\n\n');
-          succeeded = true;
           this._recordFinish(recID, 'success', 200, null, null);
           this._recordQuotaUsage(trace, spec);
           const merged = responseCapture ? responseCapture.mergedUpstream() : null;
@@ -1495,7 +1553,6 @@ class LocalHTTPServer {
           const openAIResp = converters.openAINonStreamResponse(merged, spec.displayModel, spec.upstreamModel);
           this._sendJSON(res, 200, ctx.allowedOrigin, openAIResp, null);
           trace.setClientFinishReason(openAIResp.choices && openAIResp.choices[0] ? openAIResp.choices[0].finish_reason : null);
-          succeeded = true;
           this._recordFinish(recID, 'success', 200, null, null);
           this._recordQuotaUsage(trace, spec);
           let clientMerged = null;
@@ -1512,7 +1569,7 @@ class LocalHTTPServer {
         }
       } catch (e) {
         const outcome = this._handleGenerationFailure(e, {
-          id: recID, kind: 'OpenAI', res, capture,
+          id: recID, kind: 'OpenAI', res, capture: responseCapture,
           streamFrames: sseHeadersSent ? (msg) => [`data: ${msg}\n\n`, 'data: [DONE]\n\n'] : null,
           listenerId: ctx.listenerId, allowedOrigin: ctx.allowedOrigin,
         });
@@ -1527,7 +1584,7 @@ class LocalHTTPServer {
         res.removeListener('close', onResClose);
       }
     } finally {
-      if (reservation) { try { this.sharedKeys.settle(reservation, succeeded); } catch { /* ignore */ } }
+      if (reservation) { try { this.sharedKeys.settle(reservation); } catch { /* ignore */ } }
     }
   }
 
@@ -1597,7 +1654,6 @@ class LocalHTTPServer {
         return;
       }
     }
-    let succeeded = false;
     try {
       const { trace, captureEnabled } = this._recordStart(req, {
         kind: 'Gemini', model: spec.displayModel, delivery, spec, sharedKey, startedAt: received.startedAt,
@@ -1619,7 +1675,6 @@ class LocalHTTPServer {
         try {
           this._writeReplayResponse(res, delivery, savedResponse, ctx.allowedOrigin);
           if (responseCapture) responseCapture.replaceClientResponse(savedResponse);
-          succeeded = true;
           this._recordFinish(recID, 'success', 200, null, null);
           await this._saveChatCaptureIfNeeded(Object.assign({}, commonCapture, {
             accountLabel: trace.accountLabel, httpStatus: 200, response: responseCapture,
@@ -1627,7 +1682,7 @@ class LocalHTTPServer {
           }));
         } catch (e) {
           const outcome = this._handleGenerationFailure(e, {
-            id: recID, kind: 'Gemini', res, capture, streamFrames: null, listenerId: ctx.listenerId, allowedOrigin: ctx.allowedOrigin,
+            id: recID, kind: 'Gemini', res, capture: responseCapture, streamFrames: null, listenerId: ctx.listenerId, allowedOrigin: ctx.allowedOrigin,
           });
           await this._saveChatCaptureIfNeeded(Object.assign({}, commonCapture, {
             accountLabel: trace.accountLabel, httpStatus: outcome.status, response: responseCapture,
@@ -1657,9 +1712,7 @@ class LocalHTTPServer {
           let emittedAny = false;
           const cfg = this.getConfig();
           const sseKeepaliveOn = cfg.sseKeepaliveEnabled !== false;
-          const preHeaderOn = cfg.tunnelPreHeaderKeepaliveEnabled !== false;
-          const fromTunnel = sseFormat && ctx.fromTunnel;
-          const preHeaderDeadline = (sseFormat && fromTunnel && preHeaderOn) ? Date.now() + SSE_PRE_HEADER_KEEPALIVE_MS : null;
+          const preHeaderDeadline = sseFormat ? this._preHeaderDeadline(cfg, ctx, true) : null;
           const channel = new AsyncChannel(upstreamStream);
           try {
             while (true) {
@@ -1668,7 +1721,7 @@ class LocalHTTPServer {
               else if (!streamHeadersSent) {
                 if (preHeaderDeadline != null) timeoutMs = Math.max(0, preHeaderDeadline - Date.now());
               } else if (sseKeepaliveOn || (committedEarly && !emittedAny)) {
-                timeoutMs = SSE_KEEPALIVE_INTERVAL_MS;
+                timeoutMs = this._keepaliveIntervalMs();
               }
               const next = await channel.next(timeoutMs);
               if (next.kind === 'timeout') {
@@ -1732,7 +1785,6 @@ class LocalHTTPServer {
               try { res.end(); } catch { /* ignore */ }
             }
           }
-          succeeded = true;
           this._recordFinish(recID, 'success', 200, null, null);
           this._recordQuotaUsage(trace, spec);
           const merged = responseCapture
@@ -1752,7 +1804,6 @@ class LocalHTTPServer {
           if (abort.signal.aborted) throw abortErr();
           const merged = wire.mergeChunks(chunks);
           this._sendJSON(res, 200, ctx.allowedOrigin, merged, null);
-          succeeded = true;
           this._recordFinish(recID, 'success', 200, null, null);
           this._recordQuotaUsage(trace, spec);
           let mergedText = '';
@@ -1768,7 +1819,7 @@ class LocalHTTPServer {
         }
       } catch (e) {
         const outcome = this._handleGenerationFailure(e, {
-          id: recID, kind: 'Gemini', res, capture,
+          id: recID, kind: 'Gemini', res, capture: responseCapture,
           streamFrames: streamHeadersSent ? (msg) => [sseFormat ? `data: ${msg}\n\n` : (beganJSONArray ? ',' : '[') + msg + ']'] : null,
           listenerId: ctx.listenerId, allowedOrigin: ctx.allowedOrigin,
         });
@@ -1783,7 +1834,7 @@ class LocalHTTPServer {
         res.removeListener('close', onResClose);
       }
     } finally {
-      if (reservation) { try { this.sharedKeys.settle(reservation, succeeded); } catch { /* ignore */ } }
+      if (reservation) { try { this.sharedKeys.settle(reservation); } catch { /* ignore */ } }
     }
   }
 

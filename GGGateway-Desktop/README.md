@@ -4,7 +4,15 @@
 >
 > 本机 Google AI Studio 网页登录态 → 标准 **OpenAI / Gemini** 本地 API 网关，支持本机、局域网与 Cloudflare Tunnel 公网调用。
 
-`Windows 10/11` · `Linux (x64 / arm64)` · `Electron 45` · `Node.js 20+` · `GNU AGPL-3.0` · `桌面版 v0.1.5`
+`Windows 10/11` · `Linux (x64 / arm64)` · `Electron 45` · `Node.js 20+` · `GNU AGPL-3.0` · `桌面版 v0.1.6`
+
+### 桌面版 v0.1.6 更新（2026-12-23，Windows / Linux）
+
+修复 Cloudflare 隧道长耗时流式请求约 125 秒被断开、网页登录 / Cookie 登录态约 2 小时失效两个问题，并同步 Android v0.1.10 的分享 Key 能力。**Windows 与 Linux 共用同一份源码，两端同时生效。**
+
+1. **隧道流式首包前保活（已修）**：官方 `cloudflared` 不附加 `x-gg-tunnel-origin`，此前 `_isFromLocalTunnel()` 恒为 `false`，首包前提前写 200 与 `: keepalive` 的代码永远不会执行；且 `SSE_PRE_HEADER_KEEPALIVE_MS = 100000` 晚于 Cloudflare 约 100 秒空闲断开阈值。现保留 token 校验，并在 loopback 前提下支持按 `cf-ray` / `cf-connecting-ip` / `cdn-loop` 或已知隧道域名判定可信隧道；新增 `preHeaderKeepaliveDelayMs`（默认 12000，5000–30000）与 `preHeaderKeepaliveScope`（`tunnel` / `all` / `off`，默认 `tunnel`），设置页「本地服务」新增对应控件；OpenAI 流式与 Gemini SSE 共用，Gemini 非 SSE 的 JSON 数组不写 keepalive；SSE 响应头 `Cache-Control: no-cache, no-transform`；提前提交后的失败沿用原有收尾逻辑，并修复开启「保存请求与响应」时该路径响应不结束的挂起问题。
+2. **登录态自动续期（已修）**：新增 `src/main/gateway/sessionRotate.js`，向 `https://accounts.google.com/RotateCookies` 发起真实轮换，把新的 `__Secure-1PSIDTS` / `__Secure-3PSIDTS` 按 `name + domain + path` 合并回账号并落盘（日志只输出 Cookie 名、值 SHA-256 前 8 位与 `expiresAt`）。保活改为「先判断是否需要轮换 → 再探测账号等级 → 结果落盘」，默认每 30 分钟轮换（可配 10–90 分钟、按账号错峰 0–3 分钟、PSIDTS 剩余不足 30 分钟优先轮换），日志区分探测 200 正常 / 401 需要重新登录 / 网络失败；401 时强制轮换并重建签名桥重试一次；waa-bridge 签名后 60 秒节流同步分区 Cookie；轻量轮换失败时可用隐藏窗口加载真实页面兜底（18 秒超时、不显示窗口）；设置页「上游调用与签名」新增「会话自动续期」开关与「会话续期间隔（分钟）」。
+3. **同步 Android v0.1.10**：分享 Key 请求通过鉴权、模型、速率与输入上下文检查并预留次数后，成功 / 失败 / 取消都计 1 次（本地校验拦下的不扣）；新增每日定时自动刷新（每天指定时间仅清零次数，或换取不冲突的全新 Key 使旧 Key 立即失效；启动补执行，运行期每 15 秒检查）；分享 Key 列表、编辑 / 新建弹窗与内置教程文案同步调整。
 
 ### 桌面版 v0.1.5 更新（2026-12-20，Windows / Linux）
 
@@ -344,6 +352,8 @@ npm run smoke        # 真实 Electron UI 冒烟：加载窗口、逐页渲染�
 - `scripts/test-local-server.js`：不依赖 Electron，覆盖路由、鉴权、分享 Key、CORS、OpenAI / Gemini（流式 / 非流式 / SSE）、兼容路由、错误路径、原始报文捕获、补发、额度与调用追踪。
 - `scripts/test-controller.js`：在临时 `GG_DATA_DIR` 中实例化 `GatewayController`，覆盖自动生成本地 Key、启停服务、端口变更自动重启、分享 Key 生命周期、模型别名校验、账号池增删改排序、额度导入导出与预览、主题背景上传 / 清理、隧道 Token 校验、跨实例持久化，以及 v0.2.4 的 Gemini Helium、思维签名透传与缓存、条款签名载荷、停用/未登录账号时间线静默跳过，v0.1.2 的 403 请求头降级与浏览器登录控制器入口，v0.1.3 的 WAA 签名环境、playground-hook 打包与上游代理，v0.1.4 的分区 Cookie 合并回写与隧道协议。
 - `scripts/test-browser-login.js`：浏览器检测 / 解析、DevTools 协议 WebSocket 客户端（握手、16 位长度帧、分片帧）以及用本机真实 Chrome 跑通的端到端登录捕获循环。
+- `scripts/test-session-rotate.js`：不依赖 Electron，覆盖 `RotateCookies` 请求格式、Cookie 合并落盘、各类跳过 / 失败状态、401 自愈（每请求最多一次）、保活流程与日志脱敏（v0.1.6 新增，54 条断言）。
+- `scripts/test-shared-key-refresh.js`：不依赖 Electron，覆盖分享 Key 每日定时刷新的字段归一、时间与到期日计算、补执行、结算计次、批量刷新、新 Key 不冲突以及控制器定时器与清理（v0.1.6 新增，109 条断言）。
 - `scripts/run-smoke.js`：以 `GG_SMOKE_TEST=1` 启动 Electron（使用临时数据目录，自动附加 `--no-sandbox --disable-gpu` 以兼容无 GPU 环境），并验证渲染进程无报错、10 个页面均有内容、主要交互成功（含账号胶囊开关可点击并真实切换启用状态、登录方式弹窗列出本机浏览器）。
 
 ### 本机验证记录（Windows 10 x64，2026-12-19，v0.1.4）
@@ -359,6 +369,16 @@ npm run smoke        # 真实 Electron UI 冒烟：加载窗口、逐页渲染�
 | 打包后 `dist-0.1.4/win-unpacked/GGGateway_JiQi.exe` 冒烟 | 通过（与源码运行相同的 UI 冒烟结果，版本显示 v0.1.4） |
 | 便携版 `dist-0.1.4/GGGateway_JiQi 0.1.4.exe` 启动 | 通过（正常生成 config.json / invocations.json 与本地 Key，端口与冒烟参数一致） |
 | `dist:linux`（AppImage / deb） | 打包配置已就绪，但当前构建机为 Windows，未在本机产出；建议在 Linux 机器 / 容器中执行 `npm run dist:linux`（Linux 端未内置 cloudflared，运行时会自动查找常见路径或自动下载到数据目录 `bin/`） |
+
+### v0.1.6 验证记录（2026-12-23）
+
+| 项目 | 结果 |
+| --- | --- |
+| `npm test` | 通过（content-digest 9 条断言、local-server 含隧道首包保活与失败计次断言、controller 184 条断言、browser-login 25 条断言、session-rotate 54 条断言、shared-key-refresh 109 条断言） |
+| `npm run smoke` | 通过（`ALL UI SMOKE TESTS PASSED`） |
+| 130 秒延迟流式请求 | 首条 keepalive 约 12 秒到达，之后约每 25 秒一条，130 秒后正文与 `[DONE]` 完整返回，无 499 |
+| 设置页与分享 Key 界面 | Electron 实机截图并验证新配置项保存落盘与回显 |
+| Windows 安装包 / 便携版、Linux AppImage / deb | 由 `.github/workflows/desktop-release.yml` 在 `windows-latest` 与 `ubuntu-latest` 分别执行 `npm run dist:win` / `npm run dist:linux` 产出并附加到 Release |
 
 ### v0.1.5 验证记录（2026-12-20）
 
@@ -406,6 +426,6 @@ npm run smoke        # 真实 Electron UI 冒烟：加载窗口、逐页渲染�
 ## 十、协议与致谢
 
 - 原项目：[GoldenglowMeow/GGGateway](https://github.com/GoldenglowMeow/GGGateway)（GNU AGPL-3.0）
-- 改版仓库：[Extremely2333/GGGateway_JiQi](https://github.com/Extremely2333/GGGateway_JiQi)（桌面版 v0.1.5）
+- 改版仓库：[Extremely2333/GGGateway_JiQi](https://github.com/Extremely2333/GGGateway_JiQi)（桌面版 v0.1.6）
 - 本桌面移植版沿用 **GNU AGPL-3.0** 协议，见 `LICENSE`。
 - 本项目为独立开源工具，与 Google 无任何关联，仅供个人学习、研究与本地开发测试使用；请遵守 Google AI Studio 相关条款及所在地区法律法规。

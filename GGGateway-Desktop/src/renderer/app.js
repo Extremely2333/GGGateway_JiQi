@@ -1002,7 +1002,7 @@ function viewKeys() {
     <button class="btn primary sm" data-action="key-new">新建分享 Key</button>
     <button class="btn sm ghost" data-action="refresh-view">刷新</button>
   </div>
-  <div class="card-body"><p class="hint" style="margin:0">分享 Key 发给他人后可作为 API Key 调用本地网关。可按次数、每分钟速率、有效期、可用模型、可用账号、账号等级、输入上下文上限进行限制，并可关闭原始报文保存。停用 / 过期 / 用完次数的 Key 会被拒绝。</p></div></div>`;
+  <div class="card-body"><p class="hint" style="margin:0">分享 Key 发给他人后可作为 API Key 调用本地网关。每发起一次调用扣 1 次（成功、失败或取消都计入，本地校验拦下的不扣）。可按次数、每分钟速率、有效期、可用模型、可用账号、账号等级、输入上下文上限进行限制，并可关闭原始报文保存；编辑页还可开启「每天定时自动刷新」——到点清零已使用次数，可选同时换成全新 Key。停用 / 过期 / 用完次数的 Key 会被拒绝。</p></div></div>`;
 
   if (!keys.length) {
     html += '<div class="card"><div class="empty"><strong>还没有分享 Key</strong>点击「新建分享 Key」生成一个可分发给他人的访问密钥。</div></div>';
@@ -1032,6 +1032,7 @@ function viewKeys() {
         <span>已用 <b>${fmtNum(k.usedRequests)}</b> / ${k.maxRequests ? fmtNum(k.maxRequests) : '不限'}</span>
         <span>速率 <b>${k.requestsPerMinute ? fmtNum(k.requestsPerMinute) + ' 次/分钟' : '不限'}</b></span>
         <span>上下文上限 <b>${k.maxInputTokens ? fmtNum(k.maxInputTokens) + ' tokens' : '不限'}</b></span>
+        <span>定时刷新 <b>${k.dailyRefreshEnabled ? `每天 ${esc(minuteToTimeValue(k.dailyRefreshMinuteOfDay != null ? k.dailyRefreshMinuteOfDay : 960))}（${k.dailyRefreshRotateKey ? '换成新 Key' : '仅清零'}）` : '关闭'}</b></span>
         <span>有效期 <b>${k.expiresAt ? esc(fmtTime(k.expiresAt)) + (k.expiresAt > Date.now() ? `（剩 ${esc(fmtDur(k.expiresAt - Date.now()))}）` : '（已过期）') : '永不过期'}</b></span>
         <span>保存报文 <b>${k.saveCaptures ? '是' : '否'}</b></span>
         <span>最近使用 <b>${esc(fmtRel(k.lastUsedAt))}</b></span>
@@ -1056,6 +1057,11 @@ function toLocalDatetimeValue(ts) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+function minuteToTimeValue(rawMinute) {
+  const minute = Math.min(1439, Math.max(0, Math.trunc(Number(rawMinute) || 0)));
+  return `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
+}
+
 function openKeyModal(existing) {
   const k = existing || null;
   const accounts = S.boot.accounts.accounts || [];
@@ -1063,6 +1069,9 @@ function openKeyModal(existing) {
   const selTiers = new Set(k && k.allowedTiers ? k.allowedTiers : []);
   const selModels = new Set(k && k.allowedModels ? k.allowedModels : []);
   const selAccounts = new Set(k && k.allowedAccounts ? k.allowedAccounts : []);
+  const dailyOn = !!(k && k.dailyRefreshEnabled);
+  const dailyTime = minuteToTimeValue(k && k.dailyRefreshMinuteOfDay != null ? k.dailyRefreshMinuteOfDay : 960);
+  const dailyRotate = !!(k && k.dailyRefreshRotateKey);
   const body = `
     <div class="form-grid">
       <div class="field span-2"><label for="m-key-label">名称</label><input id="m-key-label" class="input" value="${esc(k ? k.label : '')}" placeholder="例如：给朋友的 Key" maxlength="80"></div>
@@ -1077,6 +1086,9 @@ function openKeyModal(existing) {
         <button class="btn sm" type="button" data-action="key-expiry-quick" data-min="43200">30 天</button>
         <button class="btn sm" type="button" data-action="key-expiry-quick" data-min="0">永不过期</button>
       </div></div>
+      <div class="field span-2"><label class="check"><input id="m-key-daily-refresh" type="checkbox" data-change="key-daily-toggle" ${dailyOn ? 'checked' : ''}><span class="check-text"><span class="check-title">每天定时自动刷新</span><span class="check-desc">每天到点自动把已使用次数清零；可选是否同时换成全新 Key。已过期或已停用的 Key 不会刷新；到点时若应用未运行，下次打开会补执行一次。</span></span></label></div>
+      <div class="field" id="m-key-daily-time-field" style="${dailyOn ? '' : 'display:none'}"><label for="m-key-daily-time">每天刷新时间（本地时间）</label><input id="m-key-daily-time" class="input" type="time" value="${esc(dailyTime)}"></div>
+      <div class="field" id="m-key-daily-mode-field" style="${dailyOn ? '' : 'display:none'}"><label for="m-key-daily-mode">到点后</label><select id="m-key-daily-mode" class="input"><option value="keep" ${!dailyRotate ? 'selected' : ''}>继续用当前 Key（仅清零次数）</option><option value="rotate" ${dailyRotate ? 'selected' : ''}>换成全新 Key（旧 Key 立即失效）</option></select><span class="hint">继续用当前 Key：只清零已使用次数，客户端无需改配置；换成全新 Key：清零并生成一条新的 JiQi- Key，旧 Key 立即失效，需回本页复制新 Key 并更新客户端。</span></div>
       <div class="field span-2"><label>允许的账号等级（不选 = 全部等级）</label>
         <div class="chips">${['free', 'proTrial', 'pro', 'ultraTrial', 'ultra'].map((t) => `<label class="check" style="margin-right:12px"><input type="checkbox" data-key-tier="${t}" ${selTiers.has(t) ? 'checked' : ''}><span class="check-title">${esc(tierText(t))}</span></label>`).join('')}</div>
         <span class="hint">按额度桶匹配：勾选 Pro 时 ProTrial 账号也可用，勾选 Ultra 时 UltraTrial 账号也可用。</span>
@@ -1090,7 +1102,7 @@ function openKeyModal(existing) {
       <div class="field span-2"><label class="check"><input id="m-key-enabled" type="checkbox" ${!k || k.enabled ? 'checked' : ''}><span class="check-text"><span class="check-title">启用此 Key</span></span></label></div>
       <div class="field span-2"><label class="check"><input id="m-key-savecaptures" type="checkbox" ${!k || k.saveCaptures ? 'checked' : ''}><span class="check-text"><span class="check-title">允许该 Key 保存原始报文</span><span class="check-desc">关闭后使用此 Key 的请求不会写入「原始报文」归档（即使全局已开启原始报文捕获）。</span></span></label></div>
     </div>
-    <p class="hint">${k ? 'Key 的字符串保持不变，仅更新限制。' : '创建后会自动生成形如 JiQi- 开头的 32 位随机 Key。'}</p>`;
+    <p class="hint">${k ? '保存后立即生效；若开启「每天定时自动刷新 → 换成全新 Key」，到点刷新时旧 Key 会失效。' : '创建后会自动生成形如 JiQi- 开头的 32 位随机 Key。'}</p>`;
   openModal({
     title: k ? `编辑分享 Key · ${k.label}` : '新建分享 Key',
     wide: true,
@@ -1109,6 +1121,12 @@ function collectKeyDraft() {
     if (Number.isFinite(t)) expiresAt = t;
   }
   const checked = (attr) => Array.from(document.querySelectorAll(`[${attr}]`)).filter((el) => el.checked).map((el) => el.getAttribute(attr));
+  const dailyTimeRaw = val('m-key-daily-time');
+  let dailyMinute = 16 * 60;
+  if (/^\d{1,2}:\d{2}$/.test(dailyTimeRaw)) {
+    const [hh, mm] = dailyTimeRaw.split(':').map((n) => Number(n));
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) dailyMinute = hh * 60 + mm;
+  }
   return {
     label: val('m-key-label') || '分享 Key',
     enabled: $('m-key-enabled') ? $('m-key-enabled').checked : true,
@@ -1116,6 +1134,9 @@ function collectKeyDraft() {
     requestsPerMinute: numOrNull(val('m-key-rpm')),
     maxInputTokens: numOrNull(val('m-key-input-tokens')),
     expiresAt,
+    dailyRefreshEnabled: $('m-key-daily-refresh') ? $('m-key-daily-refresh').checked : false,
+    dailyRefreshMinuteOfDay: dailyMinute,
+    dailyRefreshRotateKey: val('m-key-daily-mode') === 'rotate',
     allowedTiers: checked('data-key-tier'),
     allowedModels: checked('data-key-model'),
     allowedAccounts: checked('data-key-account'),
@@ -1766,6 +1787,8 @@ function viewSettings() {
         ${checkboxField('cfg-sseKeepaliveEnabled', '流式响应空闲时发送 keep-alive 注释', c.sseKeepaliveEnabled, '长时间无上游数据时每 25 秒写入 ": keepalive"，避免连接被中间设备断开。')}
         ${checkboxField('cfg-tunnelPreHeaderKeepaliveEnabled', '隧道请求在首包前发送 keep-alive', c.tunnelPreHeaderKeepaliveEnabled, '来自 Cloudflare 隧道的流式请求在上游首包到达前也保持连接活跃。')}
       </div>
+      ${selectField('cfg-preHeaderKeepaliveScope', '首包前 keep-alive 适用范围', c.preHeaderKeepaliveScope || 'tunnel', [['tunnel', '仅隧道请求'], ['all', '所有已鉴权的流式请求'], ['off', '关闭']], '仅在开启「隧道请求在首包前发送 keep-alive」时生效；未通过鉴权的请求不会收到保活。')}
+      ${numberField('cfg-preHeaderKeepaliveDelayMs', '首包前首条 keep-alive 延迟（毫秒）', c.preHeaderKeepaliveDelayMs != null ? c.preHeaderKeepaliveDelayMs : 12000, 5000, 30000, '默认 12000 毫秒（允许 5000–30000），须明显小于 Cloudflare 约 100 秒的空闲超时；之后每 25 秒发送一次。')}
     </div></div>
   </div>`;
 
@@ -1780,6 +1803,8 @@ function viewSettings() {
         <input id="cfg-upstreamProxyHint" class="input" placeholder="例如 127.0.0.1:7897 或 http://user:pass@host:port" value="${esc(c.upstreamProxyHint || '')}">
         <div class="hint">留空表示直连。填写后上游 RPC 与 WAA 控制请求会通过该 HTTP(S) 代理（CONNECT 隧道）发出；仅在直连无法访问 Google 时需要。</div></div>
       <div class="field span-2">${checkboxField('cfg-autoRetryEnabled', '启用自动重试', c.autoRetryEnabled, '遇到可重试的上游错误时，按间隔自动重试（最多 autoRetryCount 次）。')}</div>
+      <div class="field span-2">${checkboxField('cfg-sessionRotateEnabled', '会话自动续期（轮换 __Secure-1PSIDTS）', c.sessionRotateEnabled, '定期请求 Google Cookie 轮换端点并把新的 __Secure-1PSIDTS / __Secure-3PSIDTS 合并回账号快照，避免约 2 小时后掉登录。')}</div>
+      ${numberField('cfg-sessionRotateIntervalMinutes', '会话续期间隔（分钟）', c.sessionRotateIntervalMinutes != null ? c.sessionRotateIntervalMinutes : 30, 10, 90, '默认 30 分钟（允许 10–90），多账号自动错峰；临近过期时下一次保活优先轮换。')}
     </div></div>
   </div>`;
 
@@ -1898,6 +1923,10 @@ function collectSettings() {
     autoStart: chk('cfg-autoStart'),
     sseKeepaliveEnabled: chk('cfg-sseKeepaliveEnabled'),
     tunnelPreHeaderKeepaliveEnabled: chk('cfg-tunnelPreHeaderKeepaliveEnabled'),
+    preHeaderKeepaliveScope: str('cfg-preHeaderKeepaliveScope'),
+    preHeaderKeepaliveDelayMs: num('cfg-preHeaderKeepaliveDelayMs'),
+    sessionRotateEnabled: chk('cfg-sessionRotateEnabled'),
+    sessionRotateIntervalMinutes: num('cfg-sessionRotateIntervalMinutes'),
     signerMode: str('cfg-signerMode'),
     upstreamProxyHint: str('cfg-upstreamProxyHint'),
     routingStrategy: str('cfg-routingStrategy'),
@@ -2560,6 +2589,13 @@ const CHANGES = {
   'key-enabled': async (el) => {
     const id = el.dataset.id; const enabled = el.checked;
     await invoke('setSharedKeyEnabled', { id, enabled }, { ok: enabled ? 'Key 已启用' : 'Key 已停用' });
+  },
+  'key-daily-toggle': (el) => {
+    const show = !!el.checked;
+    for (const id of ['m-key-daily-time-field', 'm-key-daily-mode-field']) {
+      const f = $(id);
+      if (f) f.style.display = show ? '' : 'none';
+    }
   },
   'inv-limit': async (el) => {
     S.filters.invLimit = Number(el.value) || 200;

@@ -1,7 +1,7 @@
 {
   "name": "gggateway-jiqi-desktop",
   "productName": "GGGateway_JiQi",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "GGGateway_JiQi 桌面版 — 把本机 Google AI Studio 登录态转换为 OpenAI / Gemini 本地 API 网关（Windows / Linux）",
   "main": "src/main/main.js",
   "author": {
@@ -12,7 +12,7 @@
   "scripts": {
     "start": "electron .",
     "start:inspect": "electron . --inspect=5858",
-    "test": "node scripts/test-content-digest.js && node scripts/test-local-server.js && node scripts/test-controller.js && node scripts/test-browser-login.js",
+    "test": "node scripts/test-content-digest.js && node scripts/test-local-server.js && node scripts/test-controller.js && node scripts/test-browser-login.js && node scripts/test-session-rotate.js && node scripts/test-shared-key-refresh.js",
     "smoke": "node scripts/run-smoke.js",
     "pack": "electron-builder --dir",
     "dist:win": "electron-builder --win nsis portable",

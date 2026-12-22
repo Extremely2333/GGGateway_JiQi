@@ -49,6 +49,10 @@ function defaultConfig() {
     compatibleRoutes: true,
     sseKeepaliveEnabled: true,
     tunnelPreHeaderKeepaliveEnabled: true,
+    preHeaderKeepaliveDelayMs: 12000,
+    preHeaderKeepaliveScope: 'tunnel',
+    sessionRotateEnabled: true,
+    sessionRotateIntervalMinutes: 30,
     cloudflareTunnelEnabled: false,
     cloudflareTunnelConnections: 1,
     cloudflareTunnelProtocol: 'http2',
@@ -122,6 +126,10 @@ function normalizeConfig(raw) {
   out.compatibleRoutes = out.compatibleRoutes !== false;
   out.sseKeepaliveEnabled = out.sseKeepaliveEnabled !== false;
   out.tunnelPreHeaderKeepaliveEnabled = out.tunnelPreHeaderKeepaliveEnabled !== false;
+  out.preHeaderKeepaliveDelayMs = clampInt(out.preHeaderKeepaliveDelayMs, 5000, 30000, 12000);
+  out.preHeaderKeepaliveScope = ['tunnel', 'all', 'off'].includes(out.preHeaderKeepaliveScope) ? out.preHeaderKeepaliveScope : 'tunnel';
+  out.sessionRotateEnabled = out.sessionRotateEnabled !== false;
+  out.sessionRotateIntervalMinutes = clampInt(out.sessionRotateIntervalMinutes, 10, 90, 30);
   out.cloudflareTunnelEnabled = !!out.cloudflareTunnelEnabled;
   out.keepAliveEnabled = out.keepAliveEnabled !== false;
   out.retainInvocationHistory = out.retainInvocationHistory !== false;

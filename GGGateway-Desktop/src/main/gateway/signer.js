@@ -7,6 +7,7 @@ const path = require('path');
 const util = require('../util');
 const waa = require('./waa');
 const { sessionHasSAPISID, mergeResponseCookies, mergeSyncedCookies, isGoogleCookieDomain } = require('./accounts');
+const sessionRotate = require('./sessionRotate');
 const tiers = require('./tiers');
 const parseSetCookies = waa.parseSetCookies;
 
@@ -89,6 +90,8 @@ class SignerService {
     this.states = new Map(); // accountID -> state
     this.queues = new Map(); // accountID -> promise chain
     this.networkingEnabled = false;
+    this._lastSyncAt = new Map(); // accountID -> last partition sync timestamp (throttle)
+    this._rotateWindowBusy = new Set(); // accountID currently rotating via hidden page
   }
 
   setNetworkingEnabled(enabled) {
@@ -222,6 +225,83 @@ class SignerService {
       jobs.push(ses.cookies.set(details).catch(() => {}));
     }
     return Promise.all(jobs);
+  }
+
+  // Throttled cookie sync after each WAA signature (mirrors iOS WebViewSignerService.swift:959):
+  // at most once per minute per account so the request path is not slowed by reading all cookies.
+  async _syncCookiesThrottled(accountId, minIntervalMs = 60000) {
+    const now = Date.now();
+    const last = this._lastSyncAt.get(accountId) || 0;
+    if (now - last < minIntervalMs) return;
+    this._lastSyncAt.set(accountId, now);
+    try { await this.syncCookiesFromPartition(accountId); } catch { /* ignore */ }
+  }
+
+  // Last-resort rotation: open an independent hidden window inside the account's own signer
+  // partition (persist:gg-acct-<id>), load a real Google page so the browser itself rotates
+  // __Secure-1PSIDTS, then merge the partition cookies back into accounts.json. Never shows a
+  // window, never changes signerMode, never touches the WAA signer window, and is bounded by a
+  // short timeout so it cannot block the signing queue or normal requests.
+  async rotateSessionWindow(accountId, { timeoutMs = 18000 } = {}) {
+    if (!this.networkingEnabled) return { ok: false, status: 'service_stopped' };
+    const profile = this.pool.profile(accountId);
+    if (!profile || !profile.isEnabled) return { ok: false, status: 'skipped' };
+    if (!sessionHasSAPISID(profile.session)) return { ok: false, status: 'no_sapisid' };
+    loadElectron();
+    if (!BrowserWindow) return { ok: false, status: 'electron_unavailable' };
+    if (this._rotateWindowBusy.has(accountId)) return { ok: false, status: 'busy' };
+    this._rotateWindowBusy.add(accountId);
+    const startedAt = Date.now();
+    const before = sessionRotate.psidtsSnapshot(profile.session, startedAt);
+    let win = null;
+    let timer = null;
+    try {
+      try { await this.applyCookiesToPartition(accountId, profile.session.cookies); } catch { /* ignore */ }
+      win = new BrowserWindow({
+        show: false, width: 1024, height: 768,
+        webPreferences: {
+          partition: this._partition(accountId),
+          contextIsolation: false, nodeIntegration: false, sandbox: false,
+          backgroundThrottling: false, webSecurity: true, spellcheck: false,
+        },
+      });
+      const ua = this._windowUserAgent();
+      win.webContents.setUserAgent(ua);
+      try {
+        const ses = win.webContents.session;
+        if (ses && typeof ses.setUserAgent === 'function') ses.setUserAgent(ua, waa.userAgentMetadata());
+      } catch { /* older Electron */ }
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      const loadPromise = win.loadURL('https://accounts.google.com/').catch(() => null);
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (done) return; done = true; if (timer) { clearTimeout(timer); timer = null; } resolve(); };
+        timer = setTimeout(finish, Math.max(1000, timeoutMs));
+        loadPromise.then(() => {
+          const remaining = Math.max(0, timeoutMs - (Date.now() - startedAt));
+          const settle = setTimeout(finish, Math.min(2000, remaining));
+          if (settle.unref) settle.unref();
+        }, finish);
+      });
+      await this.syncCookiesFromPartition(accountId);
+      const latest = this.pool.profile(accountId);
+      const after = sessionRotate.psidtsSnapshot(latest ? latest.session : profile.session, Date.now());
+      const changed = after.some((a, i) => {
+        const b = before[i];
+        if (!a.present) return false;
+        if (!b || !b.present || a.sha8 !== b.sha8) return true;
+        return !!(a.expiresAt && (!b.expiresAt || a.expiresAt > b.expiresAt));
+      });
+      if (changed) this.logger.info('Session', `账号[${profile.label}] 隐藏页面同步到轮换后的 Cookie：${sessionRotate.describePsidts(latest ? latest.session : null, Date.now())}`);
+      return { ok: changed, status: changed ? 'rotated' : 'no_change', before, after };
+    } catch (e) {
+      this.logger.warn('Session', `账号[${profile.label}] 隐藏页面轮换失败：${e && e.message ? e.message : e}`);
+      return { ok: false, status: 'error', message: e && e.message ? e.message : String(e) };
+    } finally {
+      this._rotateWindowBusy.delete(accountId);
+      if (timer) clearTimeout(timer);
+      if (win) { try { if (!win.isDestroyed()) win.destroy(); } catch { /* ignore */ } }
+    }
   }
 
   async syncCookiesFromPartition(accountId) {
@@ -772,6 +852,8 @@ class SignerService {
         await this._prepareWAABridge(accountId, { forceReset: true, reloadShell: true, reason: 'rebuild' });
         proof = await this._signWAABridge(st, digest, promptSample);
       }
+      // Cookies rotated inside the WAA partition (e.g. by the real bscframe) flow back, throttled.
+      await this._syncCookiesThrottled(accountId);
       const latest = this.pool.profile(accountId);
       return { proof, session: latest ? latest.session : profile.session, revision: st.revision };
     });

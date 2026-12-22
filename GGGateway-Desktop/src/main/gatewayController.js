@@ -15,9 +15,13 @@ const tiersMod = require('./gateway/tiers');
 const accountsMod = require('./gateway/accounts');
 const { sessionHasSAPISID, parseCookieRows, mergeCookies } = accountsMod;
 const { AccountPool } = accountsMod;
-const { SharedKeyStore, keyStatus, statusLabel, allowsModel, allowsAccount } = require('./gateway/sharedKeys');
+const {
+  SharedKeyStore, keyStatus, statusLabel, allowsModel, allowsAccount,
+  SHARED_KEY_DAILY_REFRESH_DEFAULT_MINUTE, latestDueDate, isDailyRefreshDue, normalizeMinuteOfDay,
+} = require('./gateway/sharedKeys');
 const { SignerService } = require('./gateway/signer');
 const { MakerSuiteClient } = require('./gateway/upstream');
+const sessionRotate = require('./gateway/sessionRotate');
 const { LocalHTTPServer } = require('./gateway/localServer');
 const waa = require('./gateway/waa');
 const { RequestReplayStore } = require('./gateway/replay');
@@ -132,6 +136,8 @@ class GatewayController {
     // Optional upstream proxy for every Node-side request (upstream RPCs + WAA control calls).
     configureProxy(() => this.config);
     this._keepAliveTimer = null;
+    this._sessionRotateState = new Map(); // accountID -> { lastAttemptAt, lastStatus, nextDueAt }
+    this._lastWindowRotateAt = new Map(); // accountID -> last hidden-page rotation attempt
 
     this._quotaPreview = null;
     this._loginWindow = null;
@@ -140,6 +146,39 @@ class GatewayController {
     this._browserLoginAbort = null;
     this._serviceWanted = false;
     this._shuttingDown = false;
+    this._keyRefreshTimer = null;
+    // Shared-key daily refresh belongs to the app lifetime (not the local service): catch up on
+    // launch if the scheduled time passed while the app was closed, then check every 15 seconds.
+    this._startSharedKeyDailyRefresh();
+  }
+
+  _startSharedKeyDailyRefresh() {
+    if (this._keyRefreshTimer) return;
+    try { this._runSharedKeyDailyRefresh(); } catch { /* ignore */ }
+    this._keyRefreshTimer = setInterval(() => { try { this._runSharedKeyDailyRefresh(); } catch { /* ignore */ } }, 15 * 1000);
+    if (typeof this._keyRefreshTimer.unref === 'function') this._keyRefreshTimer.unref();
+  }
+
+  _stopSharedKeyDailyRefresh() {
+    if (this._keyRefreshTimer) { clearInterval(this._keyRefreshTimer); this._keyRefreshTimer = null; }
+  }
+
+  _runSharedKeyDailyRefresh(now = Date.now()) {
+    let outcomes = [];
+    try {
+      outcomes = this.sharedKeys.applyDueSharedKeyDailyRefreshes(this.config.localAPIKey, now);
+    } catch (e) {
+      this.logger.warn('Keys', `定时刷新检查失败：${e && e.message ? e.message : e}`);
+      return [];
+    }
+    for (const o of outcomes) {
+      if (o.rotated) {
+        this.logger.info('Keys', `定时刷新：已为「${o.label}」生成全新 Key，旧 Key 已失效，已使用次数清零`);
+      } else {
+        this.logger.info('Keys', `定时刷新：已清零「${o.label}」已使用次数`);
+      }
+    }
+    return outcomes;
   }
 
   _persistConfig() { this.store.writeJSON('config.json', this.config); }
@@ -217,6 +256,10 @@ class GatewayController {
       id: k.id, label: k.label, code: k.code, enabled: !!k.enabled,
       maxRequests: k.maxRequests, usedRequests: k.usedRequests, requestsPerMinute: k.requestsPerMinute,
       maxInputTokens: k.maxInputTokens,
+      dailyRefreshEnabled: k.dailyRefreshEnabled === true,
+      dailyRefreshMinuteOfDay: k.dailyRefreshMinuteOfDay != null ? k.dailyRefreshMinuteOfDay : null,
+      dailyRefreshRotateKey: k.dailyRefreshRotateKey === true,
+      dailyRefreshLastDate: k.dailyRefreshLastDate || null,
       expiresAt: k.expiresAt, allowedModels: k.allowedModels, allowedAccounts: k.allowedAccounts,
       allowedTiers: k.allowedTiers, saveCaptures: k.saveCaptures !== false,
       createdAt: k.createdAt, lastUsedAt: k.lastUsedAt,
@@ -432,9 +475,9 @@ class GatewayController {
     return this.bootstrap();
   }
 
-  // Google rotates __Secure-1PSIDTS / __Secure-3PSIDTS on every authenticated response. Without a
-  // periodic request the stored cookies go stale and the next call fails with 401. A lightweight
-  // GetAiStudioBenefitTier every 10 minutes keeps them fresh and re-checks the account tier.
+  // Google rotates __Secure-1PSIDTS / __Secure-3PSIDTS on web responses; MakerSuite RPC probes only
+  // refresh SIDCC-style cookies, so periodically call accounts.google.com/RotateCookies to actually
+  // renew the short-lived PSIDTS cookies, then probe the tier with GetAiStudioBenefitTier.
   _startSessionKeepAlive() {
     if (this._keepAliveTimer) return;
     this._keepAliveTimer = setInterval(() => { this._keepAliveSessions().catch(() => {}); }, 10 * 60 * 1000);
@@ -445,15 +488,113 @@ class GatewayController {
     if (this._keepAliveTimer) { clearInterval(this._keepAliveTimer); this._keepAliveTimer = null; }
   }
 
+  _rotationIntervalMs() {
+    const raw = Number(this.config && this.config.sessionRotateIntervalMinutes);
+    const minutes = Number.isFinite(raw) ? Math.min(90, Math.max(10, Math.trunc(raw))) : 30;
+    return minutes * 60 * 1000;
+  }
+
+  _rotationJitterMs(accountId) {
+    // Stable per-account stagger (0-3 minutes) so multiple accounts do not rotate simultaneously.
+    let h = 0;
+    const s = String(accountId || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return h % 180000;
+  }
+
+  _isRotationDue(accountId, now = Date.now()) {
+    const st = this._sessionRotateState.get(accountId);
+    if (!st) return true;
+    return now >= st.nextDueAt;
+  }
+
+  async _rotateAccountSession(account, { dueSoon = false, reason = '' } = {}) {
+    const id = account.id;
+    const startedAt = Date.now();
+    const label = account.label || id;
+    let result;
+    try {
+      result = await this.upstream.rotateSessionCookies(id, { force: false });
+    } catch (e) {
+      result = { ok: false, status: 'error', message: e && e.message ? e.message : String(e) };
+    }
+    if (!result || !result.ok) {
+      const skipFallback = ['disabled', 'login_required', 'no_sapisid', 'editing', 'service_stopped', 'region_paused', 'no_account', 'cancelled', 'unauthorized'];
+      const canFallback = result && !skipFallback.includes(result.status);
+      const lastWindow = this._lastWindowRotateAt.get(id) || 0;
+      if (canFallback && this.signer && typeof this.signer.rotateSessionWindow === 'function' && startedAt - lastWindow >= 15 * 60 * 1000) {
+        this._lastWindowRotateAt.set(id, Date.now());
+        this.logger.info('Session', `账号[${label}] 轻量轮换未得到新 PSIDTS（${result.status}），尝试隐藏页面轮换`);
+        try {
+          const win = await this.signer.rotateSessionWindow(id, { timeoutMs: 18000 });
+          if (win && win.ok) result = Object.assign({}, result, { ok: true, status: 'rotated_window', fallback: 'window' });
+          else if (win) result = Object.assign({}, result, { windowStatus: win.status });
+        } catch { result = Object.assign({}, result, { windowStatus: 'error' }); }
+      }
+    }
+    const nextInterval = this._rotationIntervalMs() + this._rotationJitterMs(id);
+    this._sessionRotateState.set(id, {
+      lastAttemptAt: startedAt,
+      lastStatus: result && result.status ? result.status : 'error',
+      nextDueAt: Date.now() + nextInterval,
+    });
+    if (result && result.ok) {
+      this.logger.info('Session', `账号[${label}] 会话续期完成（${reason || (dueSoon ? 'PSIDTS 临近过期' : '周期轮换')}），下次约 ${Math.max(1, Math.round(nextInterval / 60000))} 分钟后`);
+    } else if (result && result.status && !['disabled', 'login_required', 'no_sapisid', 'editing', 'service_stopped', 'region_paused'].includes(result.status)) {
+      this.logger.warn('Session', `账号[${label}] 会话续期未成功：${result.status}${result.httpStatus ? `（HTTP ${result.httpStatus}）` : ''}`);
+    }
+    return result || { ok: false, status: 'error' };
+  }
+
   async _keepAliveSessions() {
     if (!this.server || !this.server.isRunning) return;
     const list = (this.pool.accounts || []).filter((a) => a && a.isEnabled);
+    const rotateOn = this.config.sessionRotateEnabled !== false;
     for (const account of list) {
+      const profile = this.pool.profile(account.id);
+      if (!profile || !profile.isEnabled) continue;
+      const now = Date.now();
+      let rotation = null;
+      const dueSoon = sessionRotate.psidtsExpiringSoon(profile.session, now, 30 * 60 * 1000);
+      if (rotateOn && (dueSoon || this._isRotationDue(account.id, now))) {
+        rotation = await this._rotateAccountSession(profile, {
+          dueSoon, reason: dueSoon ? 'PSIDTS 临近过期，优先轮换' : '周期轮换',
+        });
+      }
+      let probe;
       try {
-        const tier = await this.upstream.fetchBenefitTier(account.id, { allowWhenStopped: false });
-        if (tier) this.logger.debug('Session', `保活：账号[${account.label}] 登录态正常（等级 ${tier}）`);
+        probe = await this.upstream.probeBenefitTier(account.id, { allowWhenStopped: false });
       } catch (e) {
-        this.logger.debug('Session', `保活失败：账号[${account.label}] ${e && e.message ? e.message : e}`);
+        probe = { ok: false, status: 'network_error', message: e && e.message ? e.message : String(e) };
+      }
+      // Still 401 after rotation: try one forced rotation + one re-probe, then require re-login.
+      if (probe && probe.status === 'unauthorized') {
+        if (rotateOn && (!rotation || !rotation.ok)) {
+          this.logger.warn('Session', `账号[${profile.label}] 保活探测返回 401，尝试强制轮换后复测`);
+          rotation = await this._rotateAccountSession(profile, { dueSoon: false, reason: '探测 401 自愈' });
+        }
+        try { probe = await this.upstream.probeBenefitTier(account.id, { allowWhenStopped: false }); }
+        catch (e) { probe = { ok: false, status: 'network_error', message: e && e.message ? e.message : String(e) }; }
+        if (probe && probe.status === 'unauthorized') {
+          try { this.pool.markLoginRequired(account.id, profile.modelCatalogRevision); } catch { /* ignore */ }
+          this.logger.error('Session', `账号[${profile.label}] 保活探测 401：需要重新登录（Cookie 轮换后仍无效）`);
+          continue;
+        }
+      }
+      const latest = this.pool.profile(account.id) || profile;
+      if (probe && probe.status === 'ok') {
+        this.logger.info('Session', `保活：账号[${latest.label}] 探测 200 正常（等级 ${probe.tier}），${sessionRotate.describePsidts(latest.session, Date.now())}`);
+      } else if (probe && probe.status === 'unauthorized') {
+        try { this.pool.markLoginRequired(account.id, profile.modelCatalogRevision); } catch { /* ignore */ }
+        this.logger.error('Session', `保活：账号[${latest.label}] 探测 401，需要重新登录`);
+      } else if (probe && probe.status === 'network_error') {
+        this.logger.warn('Session', `保活失败：账号[${latest.label}] 网络失败（${probe.message || '请求未完成'}）`);
+      } else if (probe && probe.status === 'http_error') {
+        this.logger.warn('Session', `保活：账号[${latest.label}] 探测异常（HTTP ${probe.httpStatus}）`);
+      } else if (probe && probe.status === 'region_unsupported') {
+        this.logger.warn('Session', `保活：账号[${latest.label}] 当前出口地区不受支持`);
+      } else {
+        this.logger.debug('Session', `保活跳过：账号[${latest.label}] ${probe ? probe.status + (probe.reason ? `（${probe.reason}）` : '') : '未知状态'}`);
       }
     }
   }
@@ -495,6 +636,7 @@ class GatewayController {
   async shutdown() {
     this._shuttingDown = true;
     this._stopSessionKeepAlive();
+    this._stopSharedKeyDailyRefresh();
     try { await this.tunnel.stop(); } catch { /* ignore */ }
     try { await this.server.stop(); } catch { /* ignore */ }
     try { this.signer.setNetworkingEnabled(false); } catch { /* ignore */ }
@@ -941,11 +1083,39 @@ class GatewayController {
     if (d.allowedAccounts !== undefined) out.allowedAccounts = Array.isArray(d.allowedAccounts) && d.allowedAccounts.length ? d.allowedAccounts : null;
     if (d.allowedTiers !== undefined) out.allowedTiers = Array.isArray(d.allowedTiers) && d.allowedTiers.length ? d.allowedTiers : null;
     if (d.saveCaptures !== undefined) out.saveCaptures = !!d.saveCaptures;
+    if (d.dailyRefreshEnabled !== undefined) out.dailyRefreshEnabled = d.dailyRefreshEnabled === true;
+    if (d.dailyRefreshMinuteOfDay !== undefined) out.dailyRefreshMinuteOfDay = normalizeMinuteOfDay(d.dailyRefreshMinuteOfDay);
+    if (d.dailyRefreshRotateKey !== undefined) out.dailyRefreshRotateKey = d.dailyRefreshRotateKey === true;
+    if (d.dailyRefreshLastDate !== undefined) out.dailyRefreshLastDate = (typeof d.dailyRefreshLastDate === 'string' && d.dailyRefreshLastDate.trim()) ? d.dailyRefreshLastDate.trim() : null;
     return out;
   }
 
+  // Mirrors the Android v0.1.10 edit-screen rule: enabling or changing the scheduled time stamps
+  // dailyRefreshLastDate with the latest already-due date so the change fires at the next matching
+  // time (and does not immediately refresh), while unrelated edits keep the existing stamp.
+  _withDailyRefreshSchedule(patch, existing, now = Date.now()) {
+    const hasDaily = patch.dailyRefreshEnabled !== undefined || patch.dailyRefreshMinuteOfDay !== undefined || patch.dailyRefreshRotateKey !== undefined;
+    if (!hasDaily) return patch;
+    const base = existing || { dailyRefreshEnabled: false, dailyRefreshMinuteOfDay: null, dailyRefreshRotateKey: false, dailyRefreshLastDate: null };
+    const baseEnabled = base.dailyRefreshEnabled === true;
+    const baseMinute = base.dailyRefreshMinuteOfDay != null ? base.dailyRefreshMinuteOfDay : null;
+    const enabled = patch.dailyRefreshEnabled !== undefined ? patch.dailyRefreshEnabled === true : baseEnabled;
+    let minute = patch.dailyRefreshMinuteOfDay !== undefined ? patch.dailyRefreshMinuteOfDay : baseMinute;
+    if (enabled && minute == null) minute = SHARED_KEY_DAILY_REFRESH_DEFAULT_MINUTE;
+    const rotate = patch.dailyRefreshRotateKey !== undefined ? patch.dailyRefreshRotateKey === true : base.dailyRefreshRotateKey === true;
+    const scheduleChanged = enabled !== baseEnabled || (enabled && minute !== baseMinute);
+    const baseLast = base.dailyRefreshLastDate || null;
+    patch.dailyRefreshEnabled = enabled;
+    patch.dailyRefreshMinuteOfDay = minute;
+    patch.dailyRefreshRotateKey = rotate;
+    patch.dailyRefreshLastDate = !enabled
+      ? baseLast
+      : ((scheduleChanged || baseLast == null) ? latestDueDate(minute, now) : baseLast);
+    return patch;
+  }
+
   createSharedKey(draft) {
-    const patch = this._keyDraftToPatch(draft);
+    const patch = this._withDailyRefreshSchedule(this._keyDraftToPatch(draft), null);
     const key = this.sharedKeys.createKey(this.config.localAPIKey, () => Object.assign({ label: '分享 Key', enabled: true }, patch));
     this.logger.info('Keys', `创建分享 Key[${key.label}]`);
     return Object.assign(this.bootstrap(), { createdKey: this.sharedKeyPayload(key) });
@@ -954,7 +1124,7 @@ class GatewayController {
   updateSharedKey({ id, draft, patch } = {}) {
     const src = draft !== undefined ? draft : patch;
     if (!this.sharedKeys.key(id)) throw new Error('分享 Key 不存在');
-    this.sharedKeys.updateKey(id, (existing) => Object.assign({}, existing, this._keyDraftToPatch(src)));
+    this.sharedKeys.updateKey(id, (existing) => Object.assign({}, existing, this._withDailyRefreshSchedule(this._keyDraftToPatch(src), existing)));
     return this.bootstrap();
   }
 

@@ -12,6 +12,40 @@ const CODE_LENGTH = 32;
 const DEFAULT_LABEL = '分享 Key';
 const MAX_RPM = 1000000;
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const DEFAULT_DAILY_REFRESH_MINUTE = 16 * 60;
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function normalizeMinuteOfDay(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  const minute = Math.trunc(n);
+  return (minute >= 0 && minute <= 1439) ? minute : null;
+}
+
+function formatMinuteOfDay(minuteOfDay) {
+  const minute = Math.min(1439, Math.max(0, Math.trunc(Number(minuteOfDay) || 0)));
+  return `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
+}
+
+// Latest scheduled refresh date (yyyy-MM-dd in local time) that has already come due.
+// Before today's scheduled time it is yesterday's date, so a missed run is caught up once.
+function latestDueDate(minuteOfDay, now = Date.now()) {
+  const minute = Math.min(1439, Math.max(0, Math.trunc(Number(minuteOfDay) || 0)));
+  const current = new Date(now);
+  const scheduled = new Date(current.getFullYear(), current.getMonth(), current.getDate(), Math.floor(minute / 60), minute % 60, 0, 0);
+  const due = now >= scheduled.getTime() ? scheduled : new Date(scheduled.getFullYear(), scheduled.getMonth(), scheduled.getDate() - 1, scheduled.getHours(), scheduled.getMinutes(), 0, 0);
+  return `${due.getFullYear()}-${pad2(due.getMonth() + 1)}-${pad2(due.getDate())}`;
+}
+
+function isDailyRefreshDue(key, now = Date.now()) {
+  if (!key || !key.enabled || !key.dailyRefreshEnabled) return false;
+  const minute = normalizeMinuteOfDay(key.dailyRefreshMinuteOfDay);
+  if (minute === null) return false;
+  if (key.expiresAt != null && now >= key.expiresAt) return false;
+  return (key.dailyRefreshLastDate || null) !== latestDueDate(minute, now);
+}
 
 function normalizeCode(raw) {
   return String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
@@ -52,6 +86,11 @@ function normalizeKey(key) {
   copy.usedRequests = Math.max(0, copy.usedRequests || 0);
   copy.requestsPerMinute = (copy.requestsPerMinute != null && copy.requestsPerMinute > 0)
     ? Math.min(copy.requestsPerMinute, MAX_RPM) : null;
+  copy.dailyRefreshEnabled = copy.dailyRefreshEnabled === true;
+  copy.dailyRefreshMinuteOfDay = normalizeMinuteOfDay(copy.dailyRefreshMinuteOfDay);
+  copy.dailyRefreshRotateKey = copy.dailyRefreshRotateKey === true;
+  copy.dailyRefreshLastDate = (typeof copy.dailyRefreshLastDate === 'string' && copy.dailyRefreshLastDate.trim())
+    ? copy.dailyRefreshLastDate.trim() : null;
   const inputLimit = Number(copy.maxInputTokens);
   copy.maxInputTokens = (copy.maxInputTokens != null && Number.isFinite(inputLimit) && inputLimit > 0)
     ? Math.min(Math.trunc(inputLimit), MAX_INPUT_TOKENS) : null;
@@ -170,6 +209,42 @@ class SharedKeyStore {
     this._save();
   }
 
+  // Runs every shared key whose "daily scheduled refresh" is due: resets usedRequests and,
+  // when dailyRefreshRotateKey is on, generates a brand-new code (old code stops working at once).
+  // Disabled / expired / not-enabled / already-run-today keys are skipped.
+  applyDueSharedKeyDailyRefreshes(masterAPIKey, now = this.clock()) {
+    const outcomes = [];
+    const taken = this.keys.map((k) => normalizeCode(k.code));
+    if (masterAPIKey) taken.push(normalizeCode(masterAPIKey));
+    let changed = false;
+    const refreshed = this.keys.map((key) => {
+      if (!isDailyRefreshDue(key, now)) return key;
+      const date = latestDueDate(key.dailyRefreshMinuteOfDay, now);
+      let newCode = null;
+      if (key.dailyRefreshRotateKey) {
+        newCode = generateCode(taken);
+        taken.push(newCode);
+      }
+      changed = true;
+      outcomes.push({
+        keyId: key.id,
+        label: key.label || DEFAULT_LABEL,
+        rotated: newCode != null,
+        refreshedDate: date,
+      });
+      return Object.assign({}, key, {
+        code: newCode || key.code,
+        usedRequests: 0,
+        dailyRefreshLastDate: date,
+      });
+    });
+    if (changed) {
+      this.keys = refreshed;
+      this._save();
+    }
+    return outcomes;
+  }
+
   regenerateCode(id, masterAPIKey) {
     if (!this.keys.some((k) => k.id === id)) return null;
     const taken = this.keys.filter((k) => k.id !== id).map((k) => k.code).concat([masterAPIKey || '']);
@@ -239,11 +314,13 @@ class SharedKeyStore {
     return { keyID: id };
   }
 
-  settle(reservation, success) {
+  // Once a request is admitted and a reservation is taken, it always commits one use,
+  // even when the request fails or is cancelled. Requests rejected locally before
+  // reservation (permissions, rate limit, input context limit, exhaustion) stay free.
+  settle(reservation) {
     const active = this.reservedCounts.get(reservation.keyID) || 0;
     if (active <= 1) this.reservedCounts.delete(reservation.keyID);
     else this.reservedCounts.set(reservation.keyID, active - 1);
-    if (!success) return;
     const now = this.clock();
     this.keys = this.keys.map((k) => {
       if (k.id !== reservation.keyID) return k;
@@ -259,4 +336,6 @@ class SharedKeyStore {
 module.exports = {
   SharedKeyStore, validCode, normalizeCode, normalizeLabel, normalizeKey, keyStatus, statusLabel,
   allowedModelSet, allowsModel, allowsAccount, generateCode, PREFIX, DEFAULT_LABEL,
+  SHARED_KEY_DAILY_REFRESH_DEFAULT_MINUTE: DEFAULT_DAILY_REFRESH_MINUTE,
+  formatMinuteOfDay, latestDueDate, isDailyRefreshDue, normalizeMinuteOfDay,
 };
