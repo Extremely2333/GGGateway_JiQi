@@ -4,7 +4,17 @@
 >
 > 本机 Google AI Studio 网页登录态 → 标准 **OpenAI / Gemini** 本地 API 网关，支持本机、局域网与 Cloudflare Tunnel 公网调用。
 
-`Windows 10/11` · `Linux (x64 / arm64)` · `Electron 45` · `Node.js 20+` · `GNU AGPL-3.0` · `桌面版 v0.1.6`
+`Windows 10/11` · `Linux (x64 / arm64)` · `Electron 45` · `Node.js 20+` · `GNU AGPL-3.0` · `桌面版 v0.1.7`
+
+### 桌面版 v0.1.7 更新（2026-12-24，Windows / Linux）
+
+修复设置页 Cloudflare 隧道的交互问题：点击「重新连接隧道」会清空尚未保存的 Token、切换到其他页面后未保存内容丢失，以及启用隧道时无法保存 / 首次连接长时间不显示公网地址或错误。**Windows 与 Linux 共用同一份源码，两端同时生效。**
+
+1. **重新连接隧道不再清空输入**：此前点击「重新连接隧道」成功后按后端返回的配置整页重绘，尚未保存的 Token 被已保存配置覆盖。现在新增设置表单草稿 `S.settingsDraft`，监听所有 `cfg-*` 字段的输入与变更并实时记录表单；渲染设置页时以草稿覆盖已保存配置，切换到其他页面时保留，仅在「保存设置」成功、「放弃修改并重新载入」或「保存并重新连接隧道」保存成功后清空。
+2. **「保存并重新连接隧道」**：设置页的隧道按钮现在先比较当前表单与已保存配置，隧道相关字段（开关、Token、连接数、协议、cloudflared 路径）有改动时先校验 Token 格式并调用 `updateConfig` 保存，再按新配置启动 / 重启隧道；Token 为空或无效时直接提示，不再用旧配置静默重连。
+3. **隧道状态实时刷新**：轮询会比较隧道指纹（阶段、连接数、主机名、错误、最近消息、运行状态、cloudflared 路径与版本等），发生变化时自动重绘设置页；未保存输入由草稿保护，正在编辑输入框时不打断，不再停留在「正在连接」「等待分配…」。
+4. **状态提示与 cloudflared 错误日志**：cloudflared 已连上 Cloudflare 但未取得公网主机名时，提示到 Zero Trust 控制台为该隧道添加 Public Hostname；cloudflared 的 `ERR` / `error` 输出去重后写入运行日志（`Tunnel` 分类）并显示在隧道卡片的「错误」行。
+5. **测试**：UI 冒烟新增 `tunnelDraftSurvivesNav`、`tunnelTokenKept`、`tunnelReconnectSaves` 断言。
 
 ### 桌面版 v0.1.6 更新（2026-12-23，Windows / Linux）
 
@@ -370,6 +380,15 @@ npm run smoke        # 真实 Electron UI 冒烟：加载窗口、逐页渲染�
 | 便携版 `dist-0.1.4/GGGateway_JiQi 0.1.4.exe` 启动 | 通过（正常生成 config.json / invocations.json 与本地 Key，端口与冒烟参数一致） |
 | `dist:linux`（AppImage / deb） | 打包配置已就绪，但当前构建机为 Windows，未在本机产出；建议在 Linux 机器 / 容器中执行 `npm run dist:linux`（Linux 端未内置 cloudflared，运行时会自动查找常见路径或自动下载到数据目录 `bin/`） |
 
+### v0.1.7 验证记录（2026-12-24）
+
+| 项目 | 结果 |
+| --- | --- |
+| `npm test` | 通过（content-digest 9 条断言、local-server 全部通过、controller 184 条断言、browser-login 25 条断言、session-rotate 54 条断言、shared-key-refresh 109 条断言） |
+| `npm run smoke` | 通过（`ALL UI SMOKE TESTS PASSED`；`tunnelDraftSurvivesNav`、`tunnelTokenKept`、`tunnelReconnectSaves` 均为 `true`） |
+| 设置页隧道交互实测 | 通过（输入测试 Token 后点击「保存并重新连接隧道」，Token 与其他未保存项保留，配置落盘，设置页自动刷新为实时错误状态；切换页面后返回草稿仍在） |
+| Windows 安装包 / 便携版、Linux AppImage / deb | 由 `.github/workflows/desktop-release.yml` 在 `windows-latest` 与 `ubuntu-latest` 分别执行 `npm run dist:win` / `npm run dist:linux` 产出并附加到 Release |
+
 ### v0.1.6 验证记录（2026-12-23）
 
 | 项目 | 结果 |
@@ -426,6 +445,6 @@ npm run smoke        # 真实 Electron UI 冒烟：加载窗口、逐页渲染�
 ## 十、协议与致谢
 
 - 原项目：[GoldenglowMeow/GGGateway](https://github.com/GoldenglowMeow/GGGateway)（GNU AGPL-3.0）
-- 改版仓库：[Extremely2333/GGGateway_JiQi](https://github.com/Extremely2333/GGGateway_JiQi)（桌面版 v0.1.6）
+- 改版仓库：[Extremely2333/GGGateway_JiQi](https://github.com/Extremely2333/GGGateway_JiQi)（桌面版 v0.1.7）
 - 本桌面移植版沿用 **GNU AGPL-3.0** 协议，见 `LICENSE`。
 - 本项目为独立开源工具，与 Google 无任何关联，仅供个人学习、研究与本地开发测试使用；请遵守 Google AI Studio 相关条款及所在地区法律法规。

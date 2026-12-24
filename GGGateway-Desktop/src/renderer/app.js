@@ -26,6 +26,7 @@ const S = {
   quotaPreview: null,
   bgList: [],
   themeDraft: null,
+  settingsDraft: null,
   pendingUploadMode: null,
   filters: { logsLevel: 'all', logsCategory: '', invLimit: 200, catalogQuery: '', invQuery: '' },
   reveal: {},
@@ -536,6 +537,14 @@ function baseUrls() {
   return { local, openai, gemini };
 }
 
+function tunnelHostnamesHtml(t) {
+  if (t && t.hostnames && t.hostnames.length) return t.hostnames.map((h) => `<div class="mono">https://${esc(h)}/v1</div>`).join('');
+  if (t && t.phase === 'connected') {
+    return '<span class="muted">已连接 Cloudflare，但未获取到公网主机名：请在该隧道的 Public Hostname 中添加指向本机网关的域名/服务</span>';
+  }
+  return '<span class="muted">等待分配…</span>';
+}
+
 function statusBadgeForRecord(r) {
   if (!r) return pill('未知', '');
   if (r.status === 'active') return '<span class="pill accent"><span class="dot pulse"></span>进行中</span>';
@@ -721,7 +730,7 @@ function viewOverview() {
   } else {
     html += '<dl class="kv">';
     html += `<dt>连接</dt><dd>${tunnel.activeConnections || 0} / ${tunnel.targetConnections || cfg.cloudflareTunnelConnections || 1}${tunnel.location ? ` · ${esc(tunnel.location)}` : ''}</dd>`;
-    html += `<dt>公网地址</dt><dd>${(tunnel.hostnames && tunnel.hostnames.length) ? tunnel.hostnames.map((h) => `<div class="mono">https://${esc(h)}/v1</div>`).join('') : '<span class="muted">等待分配…</span>'}</dd>`;
+    html += `<dt>公网地址</dt><dd>${tunnelHostnamesHtml(tunnel)}</dd>`;
     if (tunnel.error) html += `<dt>错误</dt><dd class="hint err">${esc(tunnel.error)}</dd>`;
     if (tunnel.lastMessage) html += `<dt>最近消息</dt><dd class="muted small">${esc(tunnel.lastMessage)}</dd>`;
     html += '</dl>';
@@ -1769,7 +1778,7 @@ function numberField(id, label, value, min, max, desc, step = 1) {
 }
 
 function viewSettings() {
-  const c = S.boot.config;
+  const c = Object.assign({}, S.boot.config, S.settingsDraft || {});
   const t = S.boot.tunnel || {};
   const st = S.boot.state;
   let html = '';
@@ -1871,15 +1880,15 @@ function viewSettings() {
     html += `<div class="divider"></div><dl class="kv">
       ${kvRow('隧道状态', `${esc(t.phaseLabel || t.phase || '—')}${t.running ? ' · 进程运行中' : ''}`)}
       ${kvRow('活动连接', `${t.activeConnections || 0} / ${t.targetConnections || c.cloudflareTunnelConnections || 1}${t.location ? ` · ${esc(t.location)}` : ''}`)}
-      ${kvRow('公网地址', (t.hostnames && t.hostnames.length) ? t.hostnames.map((h) => `<div class="mono">https://${esc(h)}/v1</div>`).join('') : '<span class="muted">等待分配…</span>')}
+      ${kvRow('公网地址', tunnelHostnamesHtml(t))}
       ${t.error ? kvRow('错误', `<span class="hint err">${esc(t.error)}</span>`) : ''}
       ${t.lastMessage ? kvRow('最近消息', `<span class="muted small">${esc(t.lastMessage)}</span>`) : ''}
     </dl>`;
   }
   html += `</div>
     <div class="card-foot">
-      <button class="btn sm" data-action="tunnel-reconnect" ${S.busy ? 'disabled' : ''}>重新连接隧道</button>
-      <span class="hint">修改隧道相关选项并保存后，如服务正在运行会自动按新配置启动 / 重启隧道。</span>
+      <button class="btn sm" data-action="tunnel-reconnect" ${S.busy ? 'disabled' : ''}>保存并重新连接隧道</button>
+      <span class="hint">点击会先保存当前设置，再按新配置连接 / 重启隧道（需本地服务正在运行）。</span>
     </div>
   </div>`;
 
@@ -1952,6 +1961,21 @@ function collectSettings() {
   };
   for (const k of Object.keys(patch)) if (patch[k] === undefined) delete patch[k];
   return patch;
+}
+
+// Preserve unsaved settings-form edits (notably the Cloudflare tunnel token) across in-place
+// re-renders and view switches, so typed input is never wiped before saving.
+function syncSettingsDraft() {
+  if (S.view !== 'settings' || !$('cfg-port')) return;
+  try { S.settingsDraft = collectSettings(); } catch { /* ignore */ }
+}
+
+async function validateTunnelFieldsIfNeeded(patch) {
+  if (!patch || !patch.cloudflareTunnelEnabled) return;
+  const raw = String(patch.cloudflareTunnelToken || '').trim();
+  if (!raw) throw new Error('已启用 Cloudflare 隧道，请先填写隧道 Token');
+  const res = await call('validateTunnelToken', { raw });
+  if (!res || !res.valid) throw new Error(`隧道 Token 无效：${(res && res.error) || '格式不正确'}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -2433,14 +2457,16 @@ const ACTIONS = {
     const patch = collectSettings();
     S.busy = true; renderChrome();
     try {
+      await validateTunnelFieldsIfNeeded(patch);
       const data = await call('updateConfig', patch);
       if (isBootPayload(data)) { S.boot = data; await applyTheme(); }
+      S.settingsDraft = null;
       S.busy = false;
       renderAll();
       toast('设置已保存', 'ok');
     } catch (e) { S.busy = false; renderChrome(); toast(e.message || String(e), 'error', 4500); }
   },
-  'settings-reload': () => { renderAll(); toast('已重新载入已保存的设置', 'ok', 1800); },
+  'settings-reload': () => { S.settingsDraft = null; renderAll(); toast('已重新载入已保存的设置', 'ok', 1800); },
   'tunnel-validate': async () => {
     const ta = $('cfg-cloudflareTunnelToken');
     const out = $('tunnel-token-result');
@@ -2451,13 +2477,42 @@ const ACTIONS = {
     } catch (e) { if (out) { out.className = 'hint err'; out.textContent = e.message || String(e); } }
   },
   'tunnel-reconnect': async () => {
+    // In settings view, apply the current form first so a freshly pasted token / toggle works
+    // instead of silently reconnecting with the old (empty) saved config.
+    const inSettings = !!$('cfg-port');
+    let patch = null;
+    let tunnelDirty = false;
+    if (inSettings) {
+      patch = collectSettings();
+      const cfg = S.boot.config || {};
+      const norm = (v) => String(v == null ? '' : v).trim();
+      tunnelDirty = (!!patch.cloudflareTunnelEnabled !== !!cfg.cloudflareTunnelEnabled)
+        || norm(patch.cloudflareTunnelToken) !== norm(cfg.cloudflareTunnelToken)
+        || Number(patch.cloudflareTunnelConnections) !== Number(cfg.cloudflareTunnelConnections || 1)
+        || norm(patch.cloudflareTunnelProtocol || 'http2') !== norm(cfg.cloudflareTunnelProtocol || 'http2')
+        || norm(patch.cloudflaredPath) !== norm(cfg.cloudflaredPath);
+    }
     S.busy = true; renderChrome();
     try {
-      const data = await call('reconnectTunnel');
+      let data;
+      if (inSettings && tunnelDirty) {
+        await validateTunnelFieldsIfNeeded(patch);
+        data = await call('updateConfig', patch);
+        S.settingsDraft = null;
+      } else {
+        data = await call('reconnectTunnel');
+      }
       if (isBootPayload(data)) { S.boot = data; await applyTheme(); }
-      S.busy = false; renderAll();
-      toast('已请求重新连接隧道', 'ok');
-    } catch (e) { S.busy = false; renderChrome(); toast(e.message || String(e), 'error'); }
+      S.busy = false;
+      renderAll();
+      if (inSettings && tunnelDirty) {
+        if (!patch.cloudflareTunnelEnabled) toast('隧道设置已保存（已关闭 Cloudflare 隧道）', 'ok');
+        else if (S.boot.state && !S.boot.state.isRunning) toast('隧道设置已保存；请先启动本地服务后再连接隧道', 'info', 4000);
+        else toast('隧道设置已保存，正在连接', 'ok');
+      } else {
+        toast('已请求重新连接隧道', 'ok');
+      }
+    } catch (e) { S.busy = false; renderChrome(); toast(e.message || String(e), 'error', 4500); }
   },
   'open-data-dir': async () => {
     try {
@@ -2670,13 +2725,24 @@ function editableFocusedInView() {
 
 let polling = false;
 
+function tunnelFingerprint(t) {
+  t = t || {};
+  return [
+    t.phase, t.phaseLabel, t.location, t.error, t.lastMessage,
+    t.activeConnections, t.targetConnections, t.connectedSince, t.running ? 1 : 0,
+    t.binaryPath, t.detectedBinary, t.detectedVersion, (t.hostnames || []).join(','),
+  ].join('|');
+}
+
 async function pollOnce() {
   if (polling || !S.boot) return;
   if (document.hidden) return;
   polling = true;
   try {
+    const prevTunnelKey = tunnelFingerprint(S.boot.tunnel);
     const data = await call('bootstrap');
     if (!data || !data.config) return;
+    const tunnelChanged = tunnelFingerprint(data.tunnel) !== prevTunnelKey;
     S.boot = data;
     applyTheme();
     // Refresh view-specific payloads silently (skip while a modal is open to avoid surprises).
@@ -2689,7 +2755,9 @@ async function pollOnce() {
     // decide whether to re-render
     if (S.modal) { renderChrome(); return; }
     if (S.busy || S.dragAccountId) return;
-    const auto = AUTO_VIEWS.has(S.view) && !editableFocusedInView();
+    // Settings is not auto-refreshed while typing, but tunnel status/hostnames must update live
+    // (unsaved inputs stay protected by S.settingsDraft).
+    const auto = (AUTO_VIEWS.has(S.view) || (S.view === 'settings' && tunnelChanged)) && !editableFocusedInView();
     if (auto) {
       renderChrome();
       renderView();
@@ -2725,6 +2793,7 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('change', async (ev) => {
   const el = ev.target;
   if (!el || !el.dataset) return;
+  if (el.id && el.id.indexOf('cfg-') === 0) syncSettingsDraft();
   if (el.dataset.change) {
     const fn = CHANGES[el.dataset.change];
     if (fn) { try { await fn(el, ev); } catch (e) { toast(e && e.message ? e.message : String(e), 'error', 4500); } }
@@ -2734,6 +2803,7 @@ document.addEventListener('change', async (ev) => {
 document.addEventListener('input', (ev) => {
   const el = ev.target;
   if (!el || !el.dataset) return;
+  if (el.id && el.id.indexOf('cfg-') === 0) syncSettingsDraft();
   if (el.dataset.themeColor) {
     const name = el.dataset.themeColor;
     const txt = document.querySelector(`[data-theme-field="${name}"]`);

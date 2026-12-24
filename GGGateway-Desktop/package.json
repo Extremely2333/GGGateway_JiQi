@@ -1,7 +1,7 @@
 {
   "name": "gggateway-jiqi-desktop",
   "productName": "GGGateway_JiQi",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "GGGateway_JiQi 桌面版 — 把本机 Google AI Studio 登录态转换为 OpenAI / Gemini 本地 API 网关（Windows / Linux）",
   "main": "src/main/main.js",
   "author": {

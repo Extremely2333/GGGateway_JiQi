@@ -463,7 +463,9 @@ class CloudflareTunnelManager {
       const msgMatch = /(?:ERR|error)\s+(.*)$/i.exec(text);
       const msg = (msgMatch ? msgMatch[1] : text).trim();
       if (msg) {
-        this.error = msg.slice(0, 300);
+        const trimmed = msg.slice(0, 300);
+        if (this.error !== trimmed) this.logger.warn('Tunnel', `cloudflared 错误：${trimmed}`);
+        this.error = trimmed;
         this.lastMessage = text.trim().slice(0, 300);
         if (this.phase === 'connecting' && /invalid token|unauthorized|failed to unmarshal|token/i.test(msg)) this.phase = 'failed';
         this._emit();

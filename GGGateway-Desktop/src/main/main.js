@@ -358,6 +358,21 @@ async function runSmokeTest() {
 
     // settings save
     await go('settings');
+    // Unsaved settings (tunnel token) must survive switching to another page and back.
+    setVal('#cfg-cloudflareTunnelToken', 'smoke-unsaved-nav');
+    await go('overview');
+    await go('settings');
+    const navTokEl = document.querySelector('#cfg-cloudflareTunnelToken');
+    out.tunnelDraftSurvivesNav = !!(navTokEl && navTokEl.value === 'smoke-unsaved-nav');
+    // Typing into the tunnel token then clicking "保存并重新连接隧道" must NOT wipe unsaved input,
+    // and the current form values must be saved/applied instead of reconnecting with stale config.
+    setVal('#cfg-cloudflareTunnelToken', 'smoke-tunnel-token-keep');
+    const rc = document.querySelector('[data-action="tunnel-reconnect"]'); if (rc) rc.click();
+    await wait(900);
+    const tokEl = document.querySelector('#cfg-cloudflareTunnelToken');
+    out.tunnelTokenKept = !!(tokEl && tokEl.value === 'smoke-tunnel-token-keep');
+    b = await boot();
+    out.tunnelReconnectSaves = !!(b && b.config.cloudflareTunnelToken === 'smoke-tunnel-token-keep');
     const rawChk = document.querySelector('#cfg-rawCaptureEnabled'); if (rawChk) rawChk.checked = true;
     const ss = document.querySelector('[data-action="settings-save"]'); if (ss) ss.click();
     await wait(900);
@@ -486,13 +501,13 @@ async function runSmokeTest() {
     if (b) {
       const k = b.sharedKeys.find((x) => x.label === 'smoke-key'); if (k) await window.gg.deleteSharedKey({ id: k.id });
       const a = b.accounts.accounts.find((x) => x.label === 'smoke-account'); if (a) await window.gg.deleteAccount({ id: a.id });
-      await window.gg.updateConfig({ customTheme: { enabled: false }, rawCaptureEnabled: false });
+      await window.gg.updateConfig({ customTheme: { enabled: false }, rawCaptureEnabled: false, cloudflareTunnelToken: '' });
     }
     return out;
   })()`;
   let interaction = null;
   try { interaction = await win.webContents.executeJavaScript(interactionScript); } catch (e) { interaction = { error: String(e) }; errors.push('interaction: ' + String(e)); }
-  const interFlags = ['brandIcon', 'favicon', 'invGroups', 'invExpanded', 'invModal', 'invCopyId', 'keyCreate', 'keyModalClosed', 'settingsSave', 'storageUsage', 'themeSave', 'accountAdd', 'accountModalClosed', 'accountSwitchHit', 'accountSwitchToggle', 'loginMethodModal', 'aliasSave', 'aliasClear', 'quotaView', 'running', 'versionOk', 'tutorialModal', 'tutorialExpand', 'tutorialScroll'];
+  const interFlags = ['brandIcon', 'favicon', 'invGroups', 'invExpanded', 'invModal', 'invCopyId', 'keyCreate', 'keyModalClosed', 'tunnelDraftSurvivesNav', 'tunnelTokenKept', 'tunnelReconnectSaves', 'settingsSave', 'storageUsage', 'themeSave', 'accountAdd', 'accountModalClosed', 'accountSwitchHit', 'accountSwitchToggle', 'loginMethodModal', 'aliasSave', 'aliasClear', 'quotaView', 'running', 'versionOk', 'tutorialModal', 'tutorialExpand', 'tutorialScroll'];
   const interactionOk = !!interaction && interFlags.every((k) => interaction[k] === true) && (!interaction.errorToasts || interaction.errorToasts.length === 0);
   if (process.env.GG_SMOKE_SHOT) {
     try {
